@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import {
+  isSupportedMediaFile,
+  isValidPasscode,
+  naturalCompare,
+  normalizeLayoutTemplateRecord,
+  normalizePresetRecord,
+  normalizeWorkspaceState
+} from '../src/shared/validation';
+
+describe('validation', () => {
+  it('数値を含むファイル名を自然順で比較する', () => {
+    const list = ['img10.jpg', 'img2.jpg', 'img1.jpg'];
+    list.sort(naturalCompare);
+    expect(list).toEqual(['img1.jpg', 'img2.jpg', 'img10.jpg']);
+  });
+
+  it('拡張子とMIMEタイプ（.mov / .m4v含む）を判定できる', () => {
+    expect(isSupportedMediaFile('photo.HEIC', 'image/heic', 'image')).toBe(true);
+    expect(isSupportedMediaFile('clip.mov', '', 'video')).toBe(true);
+    expect(isSupportedMediaFile('clip.m4v', 'video/x-m4v', 'video')).toBe(true);
+    expect(isSupportedMediaFile('doc.pdf', 'application/pdf', 'image')).toBe(false);
+    expect(isSupportedMediaFile('photo.png', 'image/png', 'video')).toBe(false);
+  });
+
+  it('パスコードの4桁数字チェックが機能する', () => {
+    expect(isValidPasscode('1234')).toBe(true);
+    expect(isValidPasscode('0000')).toBe(true);
+    expect(isValidPasscode('123')).toBe(false);
+    expect(isValidPasscode('12345')).toBe(false);
+    expect(isValidPasscode('12a4')).toBe(false);
+  });
+
+  it('不正なワークスペース入力でも安全なデフォルトへ修復される', () => {
+    const normalized = normalizeWorkspaceState(null);
+    expect(normalized.activePaneId).toBeTruthy();
+    expect(Object.keys(normalized.panes).length).toBeGreaterThan(0);
+  });
+
+  it('旧形式 filePath を持つプリセットJSONも mediaKey に変換して読み込める', () => {
+    const record = normalizePresetRecord({
+      name: '移行テスト',
+      state: {
+        layout: { type: 'leaf', paneId: 'p1' },
+        panes: {
+          p1: {
+            id: 'p1',
+            kind: 'image',
+            items: [
+              {
+                id: 'i1',
+                filePath: 'C:\\photos\\sample.png',
+                fileName: 'sample.png',
+                transform: { scale: 2, panX: 0.1, panY: 0 }
+              }
+            ]
+          }
+        },
+        activePaneId: 'p1'
+      }
+    });
+
+    expect(record).not.toBeNull();
+    expect(record?.state.panes.p1.items[0].mediaKey).toBe('C:\\photos\\sample.png');
+    expect(record?.state.panes.p1.items[0].transform.scale).toBe(2);
+  });
+
+  it('カスタムレイアウトテンプレートの動画窓上限（3）を強制する', () => {
+    const tmpl = normalizeLayoutTemplateRecord({
+      name: '動画4個テスト',
+      layout: {
+        type: 'split',
+        id: 's1',
+        direction: 'vertical',
+        ratio: 0.5,
+        first: {
+          type: 'split',
+          id: 's2',
+          direction: 'horizontal',
+          ratio: 0.5,
+          first: { type: 'leaf', paneId: 'p1' },
+          second: { type: 'leaf', paneId: 'p2' }
+        },
+        second: {
+          type: 'split',
+          id: 's3',
+          direction: 'horizontal',
+          ratio: 0.5,
+          first: { type: 'leaf', paneId: 'p3' },
+          second: { type: 'leaf', paneId: 'p4' }
+        }
+      },
+      panes: {
+        p1: { kind: 'video' },
+        p2: { kind: 'video' },
+        p3: { kind: 'video' },
+        p4: { kind: 'video' }
+      }
+    });
+
+    expect(tmpl).not.toBeNull();
+    expect(tmpl?.panes.p1.kind).toBe('video');
+    expect(tmpl?.panes.p2.kind).toBe('video');
+    expect(tmpl?.panes.p3.kind).toBe('video');
+    expect(tmpl?.panes.p4.kind).toBe('image');
+  });
+});
