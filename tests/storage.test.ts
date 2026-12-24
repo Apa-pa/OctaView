@@ -100,24 +100,56 @@ describe('storage (IndexedDB)', () => {
     expect(cleared.presets?.[0].hasPasscode).toBe(false);
   });
 
-  it('プリセット削除時に参照されなくなった孤立BlobがGCされる', async () => {
+  it('プリセット保存・上書き・削除時にmediaMeta経由の容量集計と孤立Blob GCが機能する', async () => {
     const ws = createInitialWorkspace();
-    const mediaKey = 'file:gc-test.jpg:5:200';
-    registerMediaBlob(mediaKey, new Blob(['hello'], { type: 'image/jpeg' }));
+    const mediaKey1 = 'file:gc-test.jpg:5:200';
+    registerMediaBlob(mediaKey1, new Blob(['hello'], { type: 'image/jpeg' }));
     ws.panes['pane-1'].items.push({
-      id: 'item-gc',
-      mediaKey,
+      id: 'item-gc-1',
+      mediaKey: mediaKey1,
       fileName: 'gc-test.jpg',
       transform: { ...DEFAULT_TRANSFORM }
     });
 
     const saved = await savePresetRecord({ name: 'GC対象', state: ws });
     expect(saved.ok).toBe(true);
-    expect((await getStorageSummary()).mediaBlobCount).toBe(1);
+    expect(await getStorageSummary()).toEqual({
+      presetCount: 1,
+      mediaBlobCount: 1,
+      totalBytes: 5
+    });
+
+    // 別メディアへ差し替えて上書きすると旧Blobと旧メタデータがGCされる
+    const mediaKey2 = 'file:gc-test2.jpg:9:300';
+    registerMediaBlob(mediaKey2, new Blob(['123456789'], { type: 'image/jpeg' }));
+    ws.panes['pane-1'].items = [
+      {
+        id: 'item-gc-2',
+        mediaKey: mediaKey2,
+        fileName: 'gc-test2.jpg',
+        transform: { ...DEFAULT_TRANSFORM }
+      }
+    ];
+
+    const overwritten = await savePresetRecord({
+      id: saved.preset!.id,
+      name: 'GC対象',
+      state: ws
+    });
+    expect(overwritten.ok).toBe(true);
+    expect(await getStorageSummary()).toEqual({
+      presetCount: 1,
+      mediaBlobCount: 1,
+      totalBytes: 9
+    });
 
     const deleted = await deletePresetRecord(saved.preset!.id);
     expect(deleted.ok).toBe(true);
-    expect((await getStorageSummary()).mediaBlobCount).toBe(0);
+    expect(await getStorageSummary()).toEqual({
+      presetCount: 0,
+      mediaBlobCount: 0,
+      totalBytes: 0
+    });
     expect(await listPresetItems()).toHaveLength(0);
   });
 

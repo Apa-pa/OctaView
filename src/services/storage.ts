@@ -24,16 +24,25 @@ import { getMediaBlob, registerMediaBlob } from './mediaRegistry';
 import { hashPasscode, verifyPasscode } from './passcode';
 
 const DB_NAME = 'octaview-web-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_PRESETS = 'presets';
 const STORE_TEMPLATES = 'templates';
 const STORE_MEDIA_BLOBS = 'mediaBlobs';
+const STORE_MEDIA_META = 'mediaMeta';
 
 interface StoredMediaBlob {
   mediaKey: string;
   blob: Blob;
   fileName: string;
   mimeType: string;
+  updatedAt: string;
+}
+
+/** 容量集計用の軽量メタデータ（Blob 本体は保持しない） */
+interface StoredMediaMeta {
+  mediaKey: string;
+  size: number;
+  fileName: string;
   updatedAt: string;
 }
 
@@ -60,6 +69,9 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_MEDIA_BLOBS)) {
         db.createObjectStore(STORE_MEDIA_BLOBS, { keyPath: 'mediaKey' });
+      }
+      if (!db.objectStoreNames.contains(STORE_MEDIA_META)) {
+        db.createObjectStore(STORE_MEDIA_META, { keyPath: 'mediaKey' });
       }
     };
 
@@ -154,13 +166,21 @@ async function garbageCollectOrphanBlobs(db: IDBDatabase): Promise<void> {
     }
   }
 
-  const blobTx = db.transaction(STORE_MEDIA_BLOBS, 'readwrite');
+  const blobTx = db.transaction([STORE_MEDIA_BLOBS, STORE_MEDIA_META], 'readwrite');
   const blobStore = blobTx.objectStore(STORE_MEDIA_BLOBS);
-  const allKeys = await idbRequestToPromise(blobStore.getAllKeys());
-  for (const rawKey of allKeys) {
-    const key = String(rawKey);
+  const metaStore = blobTx.objectStore(STORE_MEDIA_META);
+  const [blobKeys, metaKeys] = await Promise.all([
+    idbRequestToPromise(blobStore.getAllKeys()),
+    idbRequestToPromise(metaStore.getAllKeys())
+  ]);
+  const allKeys = new Set<string>([
+    ...blobKeys.map((k) => String(k)),
+    ...metaKeys.map((k) => String(k))
+  ]);
+  for (const key of allKeys) {
     if (!referencedKeys.has(key)) {
       blobStore.delete(key);
+      metaStore.delete(key);
     }
   }
   await waitTransactionComplete(blobTx);
@@ -204,10 +224,18 @@ async function persistWorkspaceBlobs(db: IDBDatabase, state: WorkspaceState): Pr
   const pending = itemsToSave.filter((entry) => !existingKeys.has(entry.mediaKey));
   if (pending.length === 0) return;
 
-  const writeTx = db.transaction(STORE_MEDIA_BLOBS, 'readwrite');
+  const writeTx = db.transaction([STORE_MEDIA_BLOBS, STORE_MEDIA_META], 'readwrite');
   const writeStore = writeTx.objectStore(STORE_MEDIA_BLOBS);
+  const metaStore = writeTx.objectStore(STORE_MEDIA_META);
   for (const entry of pending) {
     writeStore.put(entry);
+    const meta: StoredMediaMeta = {
+      mediaKey: entry.mediaKey,
+      size: entry.blob.size,
+      fileName: entry.fileName,
+      updatedAt: entry.updatedAt
+    };
+    metaStore.put(meta);
   }
   await waitTransactionComplete(writeTx);
 }
@@ -625,28 +653,75 @@ export async function deleteLayoutTemplateRecord(
 }
 
 /**
+ * DB v1 の既存 mediaBlobs から軽量メタデータ（mediaMeta）を1回だけバックフィルする
+ */
+async function backfillMediaMetaFromBlobs(db: IDBDatabase): Promise<StoredMediaMeta[]> {
+  const entries: StoredMediaMeta[] = [];
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_MEDIA_BLOBS, 'readonly');
+    const req = tx.objectStore(STORE_MEDIA_BLOBS).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) {
+        resolve();
+        return;
+      }
+      const value = cursor.value as Partial<StoredMediaBlob>;
+      if (value && typeof value.mediaKey === 'string') {
+        entries.push({
+          mediaKey: value.mediaKey,
+          size: value.blob && typeof value.blob.size === 'number' ? value.blob.size : 0,
+          fileName: typeof value.fileName === 'string' ? value.fileName : '',
+          updatedAt:
+            typeof value.updatedAt === 'string' ? value.updatedAt : new Date().toISOString()
+        });
+      }
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error ?? new Error('メタデータ移行に失敗しました。'));
+  });
+
+  if (entries.length > 0) {
+    const writeTx = db.transaction(STORE_MEDIA_META, 'readwrite');
+    const metaStore = writeTx.objectStore(STORE_MEDIA_META);
+    for (const meta of entries) {
+      metaStore.put(meta);
+    }
+    await waitTransactionComplete(writeTx);
+  }
+  return entries;
+}
+
+/**
  * 端末内ストレージ（IndexedDB）の使用状況サマリーを取得する
+ * Blob 本体は読み込まず、軽量な mediaMeta ストアのみで高速に集計する
  */
 export async function getStorageSummary(): Promise<StorageSummary> {
   try {
     const db = await openDb();
-    const tx = db.transaction([STORE_PRESETS, STORE_MEDIA_BLOBS], 'readonly');
-    const [presetCount, blobs] = await Promise.all([
+    const tx = db.transaction([STORE_PRESETS, STORE_MEDIA_META, STORE_MEDIA_BLOBS], 'readonly');
+    const [presetCount, metaList, blobCount] = await Promise.all([
       idbRequestToPromise(tx.objectStore(STORE_PRESETS).count()),
-      idbRequestToPromise(tx.objectStore(STORE_MEDIA_BLOBS).getAll())
+      idbRequestToPromise(tx.objectStore(STORE_MEDIA_META).getAll()),
+      idbRequestToPromise(tx.objectStore(STORE_MEDIA_BLOBS).count())
     ]);
 
+    let resolvedMeta = metaList as StoredMediaMeta[];
+    // DB v1 から移行直後で mediaMeta が空の場合のみ1回だけバックフィルする
+    if (resolvedMeta.length === 0 && blobCount > 0) {
+      resolvedMeta = await backfillMediaMetaFromBlobs(db);
+    }
+
     let totalBytes = 0;
-    for (const raw of blobs) {
-      const entry = raw as Partial<StoredMediaBlob>;
-      if (entry.blob && typeof entry.blob.size === 'number') {
-        totalBytes += entry.blob.size;
+    for (const entry of resolvedMeta) {
+      if (entry && typeof entry.size === 'number' && Number.isFinite(entry.size)) {
+        totalBytes += entry.size;
       }
     }
 
     return {
       presetCount,
-      mediaBlobCount: blobs.length,
+      mediaBlobCount: resolvedMeta.length,
       totalBytes
     };
   } catch {

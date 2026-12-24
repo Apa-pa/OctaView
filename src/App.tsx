@@ -13,7 +13,7 @@ import {
   pickMediaFolder
 } from './services/filePicker';
 import { getIsFullscreen, toggleDocumentFullscreen } from './services/fullscreen';
-import { registerMediaBlob } from './services/mediaRegistry';
+import { clearUnusedMedia, registerMediaBlob } from './services/mediaRegistry';
 import {
   deleteLayoutTemplateRecord,
   deletePresetRecord,
@@ -115,20 +115,19 @@ export function App() {
     setStorageSummary(summary);
   }, []);
 
-  // 起動時に IndexedDB からプリセット一覧・カスタムテンプレート一覧を読み込む
+  // 起動時に IndexedDB からプリセット一覧・カスタムテンプレート一覧のみ読み込む
+  // （容量サマリーはプリセット画面を開いたときに遅延集計する）
   useEffect(() => {
     let mounted = true;
     (async () => {
       try {
-        const [savedPresets, savedTemplates, summary] = await Promise.all([
+        const [savedPresets, savedTemplates] = await Promise.all([
           listPresetItems(),
-          listLayoutTemplates(),
-          getStorageSummary()
+          listLayoutTemplates()
         ]);
         if (!mounted) return;
         setPresets(savedPresets);
         setLayoutTemplates(savedTemplates);
-        setStorageSummary(summary);
       } catch {
         // 読み込み失敗時は初期状態のまま継続
       }
@@ -137,6 +136,21 @@ export function App() {
       mounted = false;
     };
   }, []);
+
+  // ワークスペースで参照されなくなったメディアの ObjectURL を自動解放する
+  useEffect(() => {
+    const activeKeys = new Set<string>();
+    for (const paneId of collectPaneIds(workspace.layout)) {
+      const pane = workspace.panes[paneId];
+      if (!pane) continue;
+      for (const item of pane.items) {
+        if (item.mediaKey) {
+          activeKeys.add(item.mediaKey);
+        }
+      }
+    }
+    clearUnusedMedia(activeKeys);
+  }, [workspace.layout, workspace.panes]);
 
   // フルスクリーン状態変化と PWA インストールプロンプトを監視
   useEffect(() => {

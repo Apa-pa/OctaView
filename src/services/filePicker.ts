@@ -20,15 +20,23 @@ function toPickedMediaFiles(files: File[], kind: MediaKind): PickedMediaFile[] {
   }));
 }
 
+// 未完了のまま新しい選択ダイアログが開かれた場合に古い <input> を片付ける
+let activeInputCleanup: (() => void) | null = null;
+
 /**
  * 一時的な <input type="file"> を開いてファイルを取得する
- * iOS Safari でキャンセル時に change が発火しない挙動にも focus 復帰で対応する
+ * iOS の写真ライブラリで大きい動画の変換に時間がかかっても取りこぼさないよう、
+ * 時間ベースの打ち切りは行わず change / cancel イベントで完了させる
  */
 function openFileInput(options: {
   accept?: string;
   multiple?: boolean;
   directory?: boolean;
 }): Promise<File[]> {
+  if (activeInputCleanup) {
+    activeInputCleanup();
+  }
+
   return new Promise<File[]>((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -49,15 +57,13 @@ function openFileInput(options: {
     }
 
     let settled = false;
-    let focusCleanupTimer: number | null = null;
 
     const finish = (files: File[]) => {
       if (settled) return;
       settled = true;
-      if (focusCleanupTimer !== null) {
-        window.clearTimeout(focusCleanupTimer);
+      if (activeInputCleanup === cancelActive) {
+        activeInputCleanup = null;
       }
-      window.removeEventListener('focus', handleWindowFocus);
       input.removeEventListener('change', handleChange);
       input.removeEventListener('cancel', handleCancel);
       if (input.parentNode) {
@@ -65,6 +71,9 @@ function openFileInput(options: {
       }
       resolve(files);
     };
+
+    const cancelActive = () => finish([]);
+    activeInputCleanup = cancelActive;
 
     const handleChange = () => {
       finish(Array.from(input.files ?? []));
@@ -74,16 +83,8 @@ function openFileInput(options: {
       finish([]);
     };
 
-    const handleWindowFocus = () => {
-      // ダイアログから戻った直後に change が少し遅れて発火するため猶予を持たせる
-      focusCleanupTimer = window.setTimeout(() => {
-        finish(Array.from(input.files ?? []));
-      }, 600);
-    };
-
     input.addEventListener('change', handleChange);
     input.addEventListener('cancel', handleCancel);
-    window.addEventListener('focus', handleWindowFocus);
 
     document.body.appendChild(input);
     input.click();

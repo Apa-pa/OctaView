@@ -106,12 +106,14 @@ export function VideoStage({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [errorItemId, setErrorItemId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
   const [isCapturing, setIsCapturing] = useState(false);
   const [showCaptureFlash, setShowCaptureFlash] = useState(false);
 
-  // 動画アイテム切り替え時にエラー状態とフレーム間隔推定をリセット
+  // 動画アイテム切り替え時にエラー・読み込み状態とフレーム間隔推定をリセット
   useEffect(() => {
     setErrorItemId(null);
+    setIsLoading(true);
     setCurrentTime(0);
     setDuration(0);
     frameDurationRef.current = DEFAULT_FRAME_DURATION_SEC;
@@ -440,8 +442,13 @@ export function VideoStage({
             src={videoUrl}
             className="media-element"
             playsInline
-            preload="metadata"
+            preload="auto"
             muted={pane.muted}
+            onLoadStart={() => setIsLoading(true)}
+            onWaiting={() => setIsLoading(true)}
+            onLoadedData={() => setIsLoading(false)}
+            onCanPlay={() => setIsLoading(false)}
+            onPlaying={() => setIsLoading(false)}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
               setDuration(Number.isFinite(v.duration) ? v.duration : 0);
@@ -456,9 +463,19 @@ export function VideoStage({
               setCurrentTime(e.currentTarget.currentTime);
             }}
             onEnded={handleEnded}
-            onError={() => setErrorItemId(currentItem.id)}
+            onError={() => {
+              setIsLoading(false);
+              setErrorItemId(currentItem.id);
+            }}
             style={cssTransform !== 'none' ? { transform: cssTransform } : undefined}
           />
+        )}
+
+        {isLoading && !isError && (
+          <div className="video-loading-overlay" aria-live="polite">
+            <span className="video-loading-spinner" />
+            <span>動画を読み込み中…</span>
+          </div>
         )}
       </div>
 
