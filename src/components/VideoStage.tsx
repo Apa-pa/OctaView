@@ -5,12 +5,14 @@ import {
   ChevronRight,
   Pause,
   Play,
+  Repeat,
   StepBack,
   StepForward,
   Volume2,
-  VolumeX
+  VolumeX,
+  X
 } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { saveCapturedFrameBlob } from '../services/filePicker';
 import { getMediaUrl } from '../services/mediaRegistry';
 import {
@@ -18,7 +20,12 @@ import {
   computeVisibleMediaCropRect,
   toCssTransform
 } from '../shared/transform';
-import type { MediaItem, PaneState } from '../shared/types';
+import type { MediaItem, PaneState, VideoLoopRange } from '../shared/types';
+import {
+  resolveActiveLoopBounds,
+  setLoopPointA,
+  setLoopPointB
+} from '../shared/videoLoop';
 
 interface VideoStageProps {
   pane: PaneState;
@@ -31,6 +38,7 @@ interface VideoStageProps {
   onPrev: () => void;
   onNext: () => void;
   onEndedItem: () => void;
+  onUpdateItemLoopRange: (itemId: string, loopRange: VideoLoopRange | undefined) => void;
   onNotify: (text: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
@@ -96,6 +104,7 @@ export function VideoStage({
   onPrev,
   onNext,
   onEndedItem,
+  onUpdateItemLoopRange,
   onNotify
 }: VideoStageProps) {
   const layerRef = useRef<HTMLDivElement | null>(null);
@@ -109,6 +118,96 @@ export function VideoStage({
   const [isLoading, setIsLoading] = useState(true);
   const [isCapturing, setIsCapturing] = useState(false);
   const [showCaptureFlash, setShowCaptureFlash] = useState(false);
+
+  // 有効な A-B ループ区間を解決
+  const activeLoopBounds = useMemo(
+    () => resolveActiveLoopBounds(currentItem?.loopRange, duration),
+    [currentItem?.loopRange, duration]
+  );
+
+  const hasLoopPoints = Boolean(
+    currentItem?.loopRange &&
+      (currentItem.loopRange.startSec !== null || currentItem.loopRange.endSec !== null)
+  );
+
+  const handleSetPointA = useCallback(() => {
+    const video = videoRef.current;
+    if (!currentItem || !video || duration <= 0) return;
+    const nextRange = setLoopPointA(currentItem.loopRange, video.currentTime);
+    onUpdateItemLoopRange(currentItem.id, nextRange);
+    onNotify(
+      nextRange.enabled && nextRange.endSec !== null
+        ? `A-Bループを更新: ${formatSeconds(nextRange.startSec ?? 0, true)} 〜 ${formatSeconds(nextRange.endSec, true)}`
+        : `A点を設定しました: ${formatSeconds(nextRange.startSec ?? 0, true)}`,
+      'info'
+    );
+  }, [currentItem, duration, onNotify, onUpdateItemLoopRange]);
+
+  const handleSetPointB = useCallback(() => {
+    const video = videoRef.current;
+    if (!currentItem || !video || duration <= 0) return;
+    const result = setLoopPointB(currentItem.loopRange, video.currentTime);
+    if (!result.ok) {
+      onNotify(result.reason, 'error');
+      return;
+    }
+    const nextRange = result.range;
+    onUpdateItemLoopRange(currentItem.id, nextRange);
+
+    const start = nextRange.startSec ?? 0;
+    const end = nextRange.endSec ?? duration;
+    if (video.currentTime >= end) {
+      video.currentTime = start;
+      setCurrentTime(start);
+    }
+    onNotify(
+      `A-Bループを設定: ${formatSeconds(start, true)} 〜 ${formatSeconds(end, true)}`,
+      'success'
+    );
+  }, [currentItem, duration, onNotify, onUpdateItemLoopRange]);
+
+  const handleToggleLoopEnabled = useCallback(() => {
+    if (!currentItem || !currentItem.loopRange) return;
+    const nextEnabled = !currentItem.loopRange.enabled;
+    onUpdateItemLoopRange(currentItem.id, {
+      ...currentItem.loopRange,
+      enabled: nextEnabled
+    });
+    onNotify(nextEnabled ? 'A-BループをONにしました。' : 'A-BループをOFFにしました。');
+  }, [currentItem, onNotify, onUpdateItemLoopRange]);
+
+  const handleClearLoop = useCallback(() => {
+    if (!currentItem) return;
+    onUpdateItemLoopRange(currentItem.id, undefined);
+    onNotify('A-Bループを解除しました。');
+  }, [currentItem, onNotify, onUpdateItemLoopRange]);
+
+  // 再生中は requestAnimationFrame で B点到達を精度よく監視して A点へ戻す
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !currentItem || !pane.isPlaying || !activeLoopBounds) {
+      return;
+    }
+
+    let rafId = 0;
+    let cancelled = false;
+    const { startSec, endSec } = activeLoopBounds;
+
+    const tick = () => {
+      if (cancelled) return;
+      if (!video.paused && video.currentTime >= endSec) {
+        video.currentTime = startSec;
+        setCurrentTime(startSec);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [activeLoopBounds, currentItem?.id, pane.isPlaying]);
 
   // 動画アイテム切り替え時にエラー・読み込み状態とフレーム間隔推定をリセット
   useEffect(() => {
@@ -378,12 +477,41 @@ export function VideoStage({
       if (e.key.toLowerCase() === 's') {
         e.preventDefault();
         void captureFrame();
+        return;
+      }
+
+      if (e.key === '[') {
+        e.preventDefault();
+        handleSetPointA();
+        return;
+      }
+
+      if (e.key === ']') {
+        e.preventDefault();
+        handleSetPointB();
+        return;
+      }
+
+      if (e.key === '\\' && hasLoopPoints) {
+        e.preventDefault();
+        handleClearLoop();
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [captureFrame, currentItem, errorItemId, isActive, shortcutsEnabled, stepFrame]);
+  }, [
+    captureFrame,
+    currentItem,
+    errorItemId,
+    handleClearLoop,
+    handleSetPointA,
+    handleSetPointB,
+    hasLoopPoints,
+    isActive,
+    shortcutsEnabled,
+    stepFrame
+  ]);
 
   if (!currentItem) {
     return null;
@@ -396,6 +524,14 @@ export function VideoStage({
 
   const handleEnded = () => {
     const video = videoRef.current;
+    if (activeLoopBounds && video) {
+      video.currentTime = activeLoopBounds.startSec;
+      setCurrentTime(activeLoopBounds.startSec);
+      if (pane.isPlaying) {
+        void video.play().catch(() => {});
+      }
+      return;
+    }
     if (pane.items.length === 1) {
       if (pane.loopList && video) {
         video.currentTime = 0;
@@ -442,7 +578,7 @@ export function VideoStage({
             src={videoUrl}
             className="media-element"
             playsInline
-            preload="auto"
+            preload="metadata"
             muted={pane.muted}
             onLoadStart={() => setIsLoading(true)}
             onWaiting={() => setIsLoading(true)}
@@ -451,16 +587,31 @@ export function VideoStage({
             onPlaying={() => setIsLoading(false)}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
-              setDuration(Number.isFinite(v.duration) ? v.duration : 0);
+              const nextDuration = Number.isFinite(v.duration) ? v.duration : 0;
+              setDuration(nextDuration);
               v.muted = pane.muted;
               v.volume = pane.volume;
               v.playbackRate = pane.playbackRate;
+              const initialBounds = resolveActiveLoopBounds(
+                currentItem.loopRange,
+                nextDuration
+              );
+              if (initialBounds && initialBounds.startSec > 0) {
+                v.currentTime = initialBounds.startSec;
+                setCurrentTime(initialBounds.startSec);
+              }
               if (pane.isPlaying) {
                 void v.play().catch(() => {});
               }
             }}
             onTimeUpdate={(e) => {
-              setCurrentTime(e.currentTarget.currentTime);
+              const v = e.currentTarget;
+              if (activeLoopBounds && pane.isPlaying && v.currentTime >= activeLoopBounds.endSec) {
+                v.currentTime = activeLoopBounds.startSec;
+                setCurrentTime(activeLoopBounds.startSec);
+                return;
+              }
+              setCurrentTime(v.currentTime);
             }}
             onEnded={handleEnded}
             onError={() => {
@@ -487,17 +638,63 @@ export function VideoStage({
         onPointerDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
       >
-        <input
-          type="range"
-          min={0}
-          max={duration > 0 ? duration : 0}
-          step={0.01}
-          value={Math.min(currentTime, duration || 0)}
-          disabled={duration <= 0}
-          onChange={handleSeek}
-          className="seek-slider"
-          aria-label="再生位置シークバー"
-        />
+        <div className="seek-bar-wrap">
+          {duration > 0 && currentItem.loopRange && (
+            <>
+              {(() => {
+                const start = clampNumber(
+                  currentItem.loopRange.startSec ?? 0,
+                  0,
+                  duration
+                );
+                const end = clampNumber(
+                  currentItem.loopRange.endSec ?? duration,
+                  0,
+                  duration
+                );
+                const leftPct = (start / duration) * 100;
+                const widthPct = Math.max(0, ((end - start) / duration) * 100);
+                return (
+                  <>
+                    {currentItem.loopRange.endSec !== null && (
+                      <div
+                        className={`ab-range-highlight ${
+                          currentItem.loopRange.enabled ? 'is-enabled' : ''
+                        }`}
+                        style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                      />
+                    )}
+                    {currentItem.loopRange.startSec !== null && (
+                      <div
+                        className="ab-marker ab-marker-a"
+                        style={{ left: `${(currentItem.loopRange.startSec / duration) * 100}%` }}
+                        title={`A点: ${formatSeconds(currentItem.loopRange.startSec, true)}`}
+                      />
+                    )}
+                    {currentItem.loopRange.endSec !== null && (
+                      <div
+                        className="ab-marker ab-marker-b"
+                        style={{ left: `${(currentItem.loopRange.endSec / duration) * 100}%` }}
+                        title={`B点: ${formatSeconds(currentItem.loopRange.endSec, true)}`}
+                      />
+                    )}
+                  </>
+                );
+              })()}
+            </>
+          )}
+          <input
+            type="range"
+            min={0}
+            max={duration > 0 ? duration : 0}
+            step={0.01}
+            value={Math.min(currentTime, duration || 0)}
+            disabled={duration <= 0}
+            onChange={handleSeek}
+            className="seek-slider"
+            aria-label="再生位置シークバー"
+          />
+        </div>
 
         <div className="pane-footer-row">
           <div className="pane-footer-left">
@@ -552,6 +749,62 @@ export function VideoStage({
           </div>
 
           <div className="pane-footer-right">
+            <div className="ab-control-group">
+              <button
+                type="button"
+                className={`ab-btn ${
+                  currentItem.loopRange?.startSec !== null &&
+                  currentItem.loopRange?.startSec !== undefined
+                    ? 'is-set'
+                    : ''
+                }`}
+                title="現在位置をA点に設定 ([)"
+                disabled={isError || duration <= 0}
+                onClick={handleSetPointA}
+              >
+                A
+              </button>
+              <button
+                type="button"
+                className={`ab-btn ${
+                  currentItem.loopRange?.endSec !== null &&
+                  currentItem.loopRange?.endSec !== undefined
+                    ? 'is-set'
+                    : ''
+                }`}
+                title="現在位置をB点に設定 (])"
+                disabled={isError || duration <= 0}
+                onClick={handleSetPointB}
+              >
+                B
+              </button>
+              {hasLoopPoints && (
+                <>
+                  <button
+                    type="button"
+                    className={`btn-icon ab-icon-btn ${
+                      currentItem.loopRange?.enabled ? 'active' : ''
+                    }`}
+                    title={
+                      currentItem.loopRange?.enabled
+                        ? 'A-BループをOFF'
+                        : 'A-BループをON'
+                    }
+                    onClick={handleToggleLoopEnabled}
+                  >
+                    <Repeat size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon ab-icon-btn"
+                    title="A-Bループを解除 (\\)"
+                    onClick={handleClearLoop}
+                  >
+                    <X size={13} />
+                  </button>
+                </>
+              )}
+            </div>
             <button
               type="button"
               className="btn-icon btn-capture"

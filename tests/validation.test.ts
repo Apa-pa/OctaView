@@ -104,4 +104,47 @@ describe('validation', () => {
     expect(tmpl?.panes.p3.kind).toBe('video');
     expect(tmpl?.panes.p4.kind).toBe('image');
   });
+
+  it('プリセット内の動画A-Bループ区間を正規化・逆順修復する', () => {
+    const record = normalizePresetRecord({
+      name: 'ABループテスト',
+      state: {
+        layout: { type: 'leaf', paneId: 'v1' },
+        panes: {
+          v1: {
+            id: 'v1',
+            kind: 'video',
+            items: [
+              {
+                id: 'm1',
+                mediaKey: 'file:demo.mp4:100:1',
+                fileName: 'demo.mp4',
+                transform: { scale: 1, panX: 0, panY: 0 },
+                loopRange: { startSec: 25, endSec: 10, enabled: true }
+              },
+              {
+                id: 'm2',
+                mediaKey: 'file:demo2.mp4:100:2',
+                fileName: 'demo2.mp4',
+                transform: { scale: 1, panX: 0, panY: 0 },
+                loopRange: { startSec: 5, endSec: 5.02, enabled: true }
+              }
+            ]
+          }
+        },
+        activePaneId: 'v1'
+      }
+    });
+
+    expect(record?.state.panes.v1.items[0].loopRange).toEqual({
+      startSec: 10,
+      endSec: 25,
+      enabled: true
+    });
+    expect(record?.state.panes.v1.items[1].loopRange).toEqual({
+      startSec: 5,
+      endSec: 5.02,
+      enabled: false
+    });
+  });
 });

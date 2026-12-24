@@ -22,7 +22,8 @@ import type {
   MediaTransform,
   PaneState,
   PickedMediaFile,
-  SplitDirection
+  SplitDirection,
+  VideoLoopRange
 } from '../shared/types';
 import { ImageStage } from './ImageStage';
 import { PaneDrawer } from './PaneDrawer';
@@ -45,6 +46,11 @@ interface MediaPaneProps {
   onUpdatePane: (paneId: string, patch: Partial<PaneState>) => void;
   onApplySlideshowToAll: (patch: SlideshowSettingsPatch) => void;
   onUpdateItemTransform: (paneId: string, itemId: string, transform: MediaTransform) => void;
+  onUpdateItemLoopRange: (
+    paneId: string,
+    itemId: string,
+    loopRange: VideoLoopRange | undefined
+  ) => void;
   onStepIndex: (paneId: string, delta: -1 | 1) => void;
   onSelectIndex: (paneId: string, index: number) => void;
   onMoveItem: (paneId: string, index: number, direction: -1 | 1) => void;
@@ -80,6 +86,7 @@ export function MediaPane({
   onUpdatePane,
   onApplySlideshowToAll,
   onUpdateItemTransform,
+  onUpdateItemLoopRange,
   onStepIndex,
   onSelectIndex,
   onMoveItem,
@@ -636,6 +643,9 @@ export function MediaPane({
                 onStepIndex(pane.id, 1);
               }
             }}
+            onUpdateItemLoopRange={(itemId, loopRange) =>
+              onUpdateItemLoopRange(pane.id, itemId, loopRange)
+            }
             onNotify={onNotify}
           />
         )}
@@ -675,6 +685,9 @@ export function MediaPane({
           onMoveItem={(index, dir) => onMoveItem(pane.id, index, dir)}
           onResetItemTransform={(itemId) =>
             onUpdateItemTransform(pane.id, itemId, DEFAULT_TRANSFORM)
+          }
+          onUpdateItemLoopRange={(itemId, loopRange) =>
+            onUpdateItemLoopRange(pane.id, itemId, loopRange)
           }
           onRemoveItem={(itemId) => onRemoveItem(pane.id, itemId)}
           onClearItems={() => onClearItems(pane.id)}

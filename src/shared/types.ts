@@ -22,6 +22,16 @@ export interface MediaTransform {
   panY: number;
 }
 
+/** 動画アイテム個別のA-Bループ区間（秒単位） */
+export interface VideoLoopRange {
+  /** A点（開始位置・秒。未設定は null） */
+  startSec: number | null;
+  /** B点（終了位置・秒。未設定は null） */
+  endSec: number | null;
+  /** A-Bループの有効/無効 */
+  enabled: boolean;
+}
+
 /** プレイリスト内の1メディア項目（Web版） */
 export interface MediaItem {
   id: string;
@@ -35,6 +45,8 @@ export interface MediaItem {
   fileSize?: number;
   /** アイテム固有のズーム・表示位置 */
   transform: MediaTransform;
+  /** 動画アイテム固有のA-Bループ区間（任意） */
+  loopRange?: VideoLoopRange;
 }
 
 /** ファイル選択・ドロップで取得したメディア情報 */

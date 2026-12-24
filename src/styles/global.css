@@ -761,11 +761,113 @@ button:disabled {
 }
 
 /* 動画シーク・音量スライダー */
+.seek-bar-wrap {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  height: 16px;
+}
+
+.ab-range-highlight {
+  position: absolute;
+  top: 50%;
+  height: 6px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.35);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ab-range-highlight.is-enabled {
+  background: rgba(251, 191, 36, 0.65);
+}
+
+.ab-marker {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ab-marker-a {
+  background: #34d399;
+}
+
+.ab-marker-b {
+  background: #fbbf24;
+}
+
 .seek-slider {
+  position: relative;
+  z-index: 3;
   width: 100%;
   accent-color: var(--accent);
   height: 6px;
   cursor: pointer;
+}
+
+.ab-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.ab-btn {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: transparent;
+  transition: background 0.15s, color 0.15s;
+}
+
+.ab-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text-primary);
+}
+
+.ab-btn.is-set {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde68a;
+}
+
+.ab-icon-btn {
+  width: 24px;
+  height: 24px;
+}
+
+.drawer-subsection {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.playlist-ab-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(251, 191, 36, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  flex-shrink: 0;
 }
 
 .volume-slider {

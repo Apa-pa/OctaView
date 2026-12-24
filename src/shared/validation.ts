@@ -29,8 +29,10 @@ import type {
   PaneState,
   PasscodeHash,
   PresetRecord,
+  VideoLoopRange,
   WorkspaceState
 } from './types';
+import { MIN_LOOP_SPAN_SEC, roundTimeSec } from './videoLoop';
 
 const naturalCollator = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' });
 
@@ -95,6 +97,41 @@ export function extractFileName(filePath: string): string {
   return parts[parts.length - 1] || filePath;
 }
 
+/**
+ * 動画アイテムのA-Bループ区間を正規化する（不正・両方未設定は undefined）
+ */
+export function normalizeVideoLoopRange(raw: unknown): VideoLoopRange | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+
+  let startSec: number | null =
+    typeof obj.startSec === 'number' && Number.isFinite(obj.startSec) && obj.startSec >= 0
+      ? roundTimeSec(obj.startSec)
+      : null;
+  let endSec: number | null =
+    typeof obj.endSec === 'number' && Number.isFinite(obj.endSec) && obj.endSec >= 0
+      ? roundTimeSec(obj.endSec)
+      : null;
+
+  if (startSec === null && endSec === null) {
+    return undefined;
+  }
+
+  let enabled = obj.enabled === true;
+  if (startSec !== null && endSec !== null) {
+    if (startSec > endSec) {
+      const tmp = startSec;
+      startSec = endSec;
+      endSec = tmp;
+    }
+    if (endSec - startSec < MIN_LOOP_SPAN_SEC) {
+      enabled = false;
+    }
+  }
+
+  return { startSec, endSec, enabled };
+}
+
 function normalizeMediaItem(raw: unknown): MediaItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -136,6 +173,10 @@ function normalizeMediaItem(raw: unknown): MediaItem | null {
   }
   if (typeof obj.fileSize === 'number' && Number.isFinite(obj.fileSize) && obj.fileSize >= 0) {
     item.fileSize = Math.floor(obj.fileSize);
+  }
+  const loopRange = normalizeVideoLoopRange(obj.loopRange);
+  if (loopRange) {
+    item.loopRange = loopRange;
   }
 
   return item;

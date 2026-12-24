@@ -55,6 +55,7 @@ import type {
   SplitDirection,
   StorageSummary,
   TemplateApplyMode,
+  VideoLoopRange,
   WorkspaceState
 } from './shared/types';
 
@@ -415,6 +416,28 @@ export function App() {
               ...target,
               items: target.items.map((item) =>
                 item.id === itemId ? { ...item, transform } : item
+              )
+            }
+          }
+        };
+      });
+    },
+    []
+  );
+
+  const handleUpdateItemLoopRange = useCallback(
+    (paneId: string, itemId: string, loopRange: VideoLoopRange | undefined) => {
+      setWorkspace((prev) => {
+        const target = prev.panes[paneId];
+        if (!target) return prev;
+        return {
+          ...prev,
+          panes: {
+            ...prev.panes,
+            [paneId]: {
+              ...target,
+              items: target.items.map((item) =>
+                item.id === itemId ? { ...item, loopRange } : item
               )
             }
           }
@@ -834,6 +857,7 @@ export function App() {
                 onUpdatePane={handleUpdatePane}
                 onApplySlideshowToAll={(patch) => handleApplySlideshowToAll(patch, false)}
                 onUpdateItemTransform={handleUpdateItemTransform}
+                onUpdateItemLoopRange={handleUpdateItemLoopRange}
                 onStepIndex={handleStepIndex}
                 onSelectIndex={handleSelectIndex}
                 onMoveItem={handleMoveItem}

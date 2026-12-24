@@ -14,7 +14,8 @@ import {
 } from '../shared/constants';
 import type { SlideshowSettingsPatch } from '../shared/layout';
 import { clampNumber } from '../shared/transform';
-import type { PaneState } from '../shared/types';
+import type { PaneState, VideoLoopRange } from '../shared/types';
+import { MIN_LOOP_SPAN_SEC, roundTimeSec } from '../shared/videoLoop';
 
 interface PaneDrawerProps {
   pane: PaneState;
@@ -24,6 +25,7 @@ interface PaneDrawerProps {
   onSelectIndex: (index: number) => void;
   onMoveItem: (index: number, direction: -1 | 1) => void;
   onResetItemTransform: (itemId: string) => void;
+  onUpdateItemLoopRange: (itemId: string, loopRange: VideoLoopRange | undefined) => void;
   onRemoveItem: (itemId: string) => void;
   onClearItems: () => void;
 }
@@ -42,9 +44,50 @@ export function PaneDrawer({
   onSelectIndex,
   onMoveItem,
   onResetItemTransform,
+  onUpdateItemLoopRange,
   onRemoveItem,
   onClearItems
 }: PaneDrawerProps) {
+  const currentItem = pane.items[pane.currentIndex];
+  const currentLoop = currentItem?.loopRange;
+  const hasCurrentLoopPoints = Boolean(
+    currentLoop && (currentLoop.startSec !== null || currentLoop.endSec !== null)
+  );
+
+  const updateLoopField = (field: 'startSec' | 'endSec', rawValue: string) => {
+    if (!currentItem) return;
+    const trimmed = rawValue.trim();
+    const parsed =
+      trimmed === ''
+        ? null
+        : Number.isFinite(Number(trimmed)) && Number(trimmed) >= 0
+          ? roundTimeSec(Number(trimmed))
+          : undefined;
+    if (parsed === undefined) return;
+
+    let startSec = field === 'startSec' ? parsed : (currentLoop?.startSec ?? null);
+    let endSec = field === 'endSec' ? parsed : (currentLoop?.endSec ?? null);
+
+    if (startSec === null && endSec === null) {
+      onUpdateItemLoopRange(currentItem.id, undefined);
+      return;
+    }
+
+    if (startSec !== null && endSec !== null && startSec > endSec) {
+      const tmp = startSec;
+      startSec = endSec;
+      endSec = tmp;
+    }
+
+    const canEnable =
+      startSec === null || endSec === null || endSec - startSec >= MIN_LOOP_SPAN_SEC;
+    onUpdateItemLoopRange(currentItem.id, {
+      startSec,
+      endSec,
+      enabled: canEnable ? (currentLoop?.enabled ?? false) : false
+    });
+  };
+
   return (
     <aside
       className="pane-drawer"
@@ -188,6 +231,68 @@ export function PaneDrawer({
                 ))}
               </div>
             </div>
+
+            {currentItem && (
+              <div className="drawer-subsection">
+                <div className="field-row">
+                  <div className="drawer-section-title">A-Bループ（この動画個別）</div>
+                  <div className="chip-row">
+                    <button
+                      type="button"
+                      className={`chip-btn ${currentLoop?.enabled ? 'active' : ''}`}
+                      disabled={!hasCurrentLoopPoints}
+                      onClick={() =>
+                        onUpdateItemLoopRange(
+                          currentItem.id,
+                          currentLoop
+                            ? { ...currentLoop, enabled: !currentLoop.enabled }
+                            : undefined
+                        )
+                      }
+                    >
+                      {currentLoop?.enabled ? 'ON' : 'OFF'}
+                    </button>
+                    {hasCurrentLoopPoints && (
+                      <button
+                        type="button"
+                        className="chip-btn"
+                        onClick={() => onUpdateItemLoopRange(currentItem.id, undefined)}
+                      >
+                        クリア
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="field-row">
+                  <span>A点（開始秒）</span>
+                  <input
+                    type="number"
+                    className="field-input"
+                    style={{ width: 92 }}
+                    min={0}
+                    step={0.1}
+                    placeholder="0.0"
+                    value={currentLoop?.startSec ?? ''}
+                    onChange={(e) => updateLoopField('startSec', e.target.value)}
+                  />
+                </div>
+
+                <div className="field-row">
+                  <span>B点（終了秒）</span>
+                  <input
+                    type="number"
+                    className="field-input"
+                    style={{ width: 92 }}
+                    min={0}
+                    step={0.1}
+                    placeholder="末尾"
+                    value={currentLoop?.endSec ?? ''}
+                    onChange={(e) => updateLoopField('endSec', e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -233,6 +338,13 @@ export function PaneDrawer({
                     >
                       {idx + 1}. {item.fileName}
                     </button>
+
+                    {item.loopRange?.enabled &&
+                      (item.loopRange.startSec !== null || item.loopRange.endSec !== null) && (
+                        <span className="playlist-ab-tag" title="A-Bループ設定あり">
+                          A-B
+                        </span>
+                      )}
 
                     {isModified && (
                       <span className="playlist-zoom-tag" title="このメディア個別の拡大率">

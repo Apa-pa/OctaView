@@ -473,7 +473,11 @@ export function applyCustomLayoutTemplate(
         loopList: blueprint?.loopList ?? base.loopList,
         playbackRate: blueprint?.playbackRate ?? base.playbackRate,
         items: inherited
-          ? inherited.items.map((item) => ({ ...item, transform: { ...item.transform } }))
+          ? inherited.items.map((item) => ({
+              ...item,
+              transform: { ...item.transform },
+              ...(item.loopRange ? { loopRange: { ...item.loopRange } } : {})
+            }))
           : [],
         currentIndex: inherited ? inherited.currentIndex : 0,
         isPlaying: inherited ? inherited.isPlaying : true
