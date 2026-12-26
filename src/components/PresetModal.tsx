@@ -462,7 +462,7 @@ export function PresetModal({
                       <div className="preset-sub">
                         {preset.hasPasscode
                           ? `パスコード保護中 ・ 更新: ${dateLabel}`
-                          : `窓 ${preset.paneCount ?? 0}個（動画窓 ${preset.videoPaneCount ?? 0}） ・ 画像 ${preset.imageMediaCount ?? 0}枚 / 動画 ${preset.videoMediaCount ?? 0}本 ・ 更新: ${dateLabel}`}
+                          : `窓 ${preset.paneCount ?? 0}個（動画窓 ${preset.videoPaneCount ?? 0}） ・ 画像 ${preset.imageMediaCount ?? 0}枚 / 動画 ${preset.videoMediaCount ?? 0}本${preset.overlayCount && preset.overlayCount > 0 ? ` ・ ワイプ ${preset.overlayCount}個` : ''} ・ 更新: ${dateLabel}`}
                       </div>
                     </div>
 

@@ -103,6 +103,17 @@ export async function pickMediaFiles(kind: MediaKind): Promise<PickedMediaFile[]
 }
 
 /**
+ * ワイプ用に単一の画像ファイルを選択する
+ */
+export async function pickSingleImageFile(): Promise<PickedMediaFile | null> {
+  const files = await openFileInput({
+    accept: IMAGE_ACCEPT,
+    multiple: false
+  });
+  return toPickedMediaFiles(files, 'image')[0] ?? null;
+}
+
+/**
  * フォルダを選択し、配下の対象メディアファイルを一括取得する
  */
 export async function pickMediaFolder(kind: MediaKind): Promise<PickedMediaFile[]> {
@@ -204,7 +215,7 @@ export async function extractDroppedFiles(
 /**
  * 動画フレーム静止画の保存用ファイル名を生成する
  */
-function buildFrameFileName(sourceFileName: string, currentTimeSec: number): string {
+export function buildFrameFileName(sourceFileName: string, currentTimeSec: number): string {
   const dotIdx = sourceFileName.lastIndexOf('.');
   const rawBase = dotIdx > 0 ? sourceFileName.slice(0, dotIdx) : sourceFileName;
   const safeBase = rawBase.replace(/[\\/:*?"<>|]/g, '_') || 'video';
@@ -221,10 +232,16 @@ function buildFrameFileName(sourceFileName: string, currentTimeSec: number): str
 }
 
 function isTouchDevice(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+  if (typeof window === 'undefined') {
     return false;
   }
-  return window.matchMedia('(pointer: coarse)').matches;
+  if (
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches
+  ) {
+    return true;
+  }
+  return typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
 }
 
 /**
@@ -276,7 +293,8 @@ export async function saveCapturedFrameBlob(
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    // 高解像度PNGやモバイル環境でも保存完了前に失効しないよう長めに保持する
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
     return { ok: true, fileName, method: 'download' };
   } catch (error) {
     return {

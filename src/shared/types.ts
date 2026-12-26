@@ -12,6 +12,40 @@ export type SplitDirection = 'horizontal' | 'vertical';
 /** テンプレート種別 */
 export type LayoutTemplate = 'single' | 'split-h' | 'split-v' | 'grid-2x2';
 
+/** オーバーレイワイプの切り抜き形状 */
+export type OverlayShape = 'circle' | 'ellipse' | 'rect';
+
+/** ワークスペース前面に重ねる切り抜き画像ワイプ（Web版） */
+export interface OverlayWipe {
+  id: string;
+  /** IndexedDB / ランタイムレジストリ上のメディアキー */
+  mediaKey: string;
+  /** 表示用ファイル名 */
+  fileName: string;
+  /** MIMEタイプ（任意） */
+  mimeType?: string;
+  /** ファイルサイズ（バイト、任意） */
+  fileSize?: number;
+  /** 切り抜き形状 */
+  shape: OverlayShape;
+  /** ワークスペース領域に対する中心X位置（0.0〜1.0） */
+  x: number;
+  /** ワークスペース領域に対する中心Y位置（0.0〜1.0） */
+  y: number;
+  /** ワークスペース領域に対する幅比率（circle時は短辺基準で1:1維持） */
+  width: number;
+  /** ワークスペース領域に対する高さ比率（ellipse/rect時に使用） */
+  height: number;
+  /** ワイプ枠内での画像ズーム・パン */
+  transform: MediaTransform;
+  /** 不透明度（0.15〜1.0） */
+  opacity: number;
+  /** ロック状態（true でクリック透過＆誤操作防止） */
+  locked: boolean;
+  /** 表示/一時非表示 */
+  visible: boolean;
+}
+
 /** メディア個別の拡大率と表示位置（コンテナ中心からの比率） */
 export interface MediaTransform {
   /** 拡大倍率（1.0 = 等倍フィット） */
@@ -103,6 +137,8 @@ export interface WorkspaceState {
   layout: LayoutNode;
   panes: Record<string, PaneState>;
   activePaneId: string;
+  /** 窓をまたいで前面表示するオーバーレイワイプ一覧（末尾が最前面） */
+  overlays: OverlayWipe[];
 }
 
 /** 窓の形・設定のみを保持する設計図（メディア情報は含めない） */
@@ -166,6 +202,7 @@ export interface PresetListItem {
   videoPaneCount?: number;
   imageMediaCount?: number;
   videoMediaCount?: number;
+  overlayCount?: number;
 }
 
 /** プリセット保存用ペイロード */

@@ -147,4 +147,29 @@ describe('validation', () => {
       enabled: false
     });
   });
+
+  it('overlays 未指定の旧プリセットは空配列として後方互換読み込みされ、4件以上は3件に丸められる', () => {
+    const legacy = normalizeWorkspaceState({
+      layout: { type: 'leaf', paneId: 'p1' },
+      panes: { p1: { kind: 'image', items: [] } },
+      activePaneId: 'p1'
+    });
+    expect(legacy.overlays).toEqual([]);
+
+    const overflow = normalizeWorkspaceState({
+      layout: { type: 'leaf', paneId: 'p1' },
+      panes: { p1: { kind: 'image', items: [] } },
+      activePaneId: 'p1',
+      overlays: [
+        { id: 'dup', mediaKey: 'k1', fileName: 'a.png', shape: 'circle' },
+        { id: 'dup', mediaKey: 'k2', fileName: 'b.jpg', shape: 'ellipse' },
+        { id: 'bad', mediaKey: 'kbad', fileName: 'not-image.mp4', shape: 'rect' },
+        { id: 'o3', mediaKey: 'k3', fileName: 'c.webp', shape: 'rect' },
+        { id: 'o4', mediaKey: 'k4', fileName: 'd.gif', shape: 'circle' }
+      ]
+    });
+    expect(overflow.overlays).toHaveLength(3);
+    expect(overflow.overlays.map((o) => o.fileName)).toEqual(['a.png', 'b.jpg', 'c.webp']);
+    expect(new Set(overflow.overlays.map((o) => o.id)).size).toBe(3);
+  });
 });

@@ -72,7 +72,8 @@ export function createInitialWorkspace(
       [firstPane.id]: firstPane,
       [secondPane.id]: secondPane
     },
-    activePaneId: firstPane.id
+    activePaneId: firstPane.id,
+    overlays: []
   };
 }
 
@@ -166,7 +167,8 @@ export function splitPane(
         ...state.panes,
         [newPane.id]: newPane
       },
-      activePaneId: newPane.id
+      activePaneId: newPane.id,
+      overlays: state.overlays
     }
   };
 }
@@ -219,7 +221,8 @@ export function closePane(state: WorkspaceState, targetPaneId: string): LayoutMu
     state: {
       layout: nextLayout,
       panes: nextPanes,
-      activePaneId: nextActivePaneId
+      activePaneId: nextActivePaneId,
+      overlays: state.overlays
     }
   };
 }
@@ -374,7 +377,8 @@ export function applyLayoutTemplate(
   return {
     layout: nextLayout,
     panes: nextPanes,
-    activePaneId: nextActivePaneId
+    activePaneId: nextActivePaneId,
+    overlays: state.overlays
   };
 }
 
@@ -501,7 +505,14 @@ export function applyCustomLayoutTemplate(
   return {
     layout: nextLayout,
     panes: nextPanes,
-    activePaneId: createdIds[0] ?? ''
+    activePaneId: createdIds[0] ?? '',
+    overlays:
+      mode === 'keep-media'
+        ? currentState.overlays.map((o) => ({
+            ...o,
+            transform: { ...o.transform }
+          }))
+        : []
   };
 }
 

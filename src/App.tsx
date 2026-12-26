@@ -3,14 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BulkSlideshowModal } from './components/BulkSlideshowModal';
 import { LayoutTemplateModal } from './components/LayoutTemplateModal';
 import { MediaPane } from './components/MediaPane';
+import { OverlayLayer } from './components/OverlayLayer';
 import { PresetModal } from './components/PresetModal';
 import { SplitTree } from './components/SplitTree';
 import { TopToolbar } from './components/TopToolbar';
 import {
   downloadJsonFile,
+  extractDroppedFiles,
   pickJsonFileText,
   pickMediaFiles,
-  pickMediaFolder
+  pickMediaFolder,
+  pickSingleImageFile
 } from './services/filePicker';
 import {
   getIsFullscreen,
@@ -32,6 +35,7 @@ import {
   savePresetRecord,
   updatePresetPasscode
 } from './services/storage';
+import { MAX_OVERLAYS } from './shared/constants';
 import {
   applyCustomLayoutTemplate,
   applyLayoutTemplate,
@@ -47,6 +51,16 @@ import {
   updateSplitRatio,
   type SlideshowSettingsPatch
 } from './shared/layout';
+import {
+  addOverlayWipe,
+  bringOverlayToFront,
+  clampOverlayPosition,
+  removeOverlayWipe,
+  setAllOverlaysLocked,
+  setAllOverlaysVisible,
+  updateOverlayWipe,
+  type OverlayWipePatch
+} from './shared/overlay';
 import { DEFAULT_TRANSFORM } from './shared/transform';
 import type {
   CustomLayoutTemplateRecord,
@@ -108,6 +122,7 @@ export function App() {
 
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
+  const workspaceStageRef = useRef<HTMLElement | null>(null);
   const hasShownPwaHintRef = useRef(false);
 
   const isFullscreen = nativeFullscreen || pseudoFullscreen;
@@ -148,7 +163,7 @@ export function App() {
     };
   }, []);
 
-  // ワークスペースで参照されなくなったメディアの ObjectURL を自動解放する
+  // ワークスペース（ペイン＋ワイプ）で参照されなくなったメディアの ObjectURL を自動解放する
   useEffect(() => {
     const activeKeys = new Set<string>();
     for (const paneId of collectPaneIds(workspace.layout)) {
@@ -160,8 +175,13 @@ export function App() {
         }
       }
     }
+    for (const overlay of workspace.overlays) {
+      if (overlay.mediaKey) {
+        activeKeys.add(overlay.mediaKey);
+      }
+    }
     clearUnusedMedia(activeKeys);
-  }, [workspace.layout, workspace.panes]);
+  }, [workspace.layout, workspace.panes, workspace.overlays]);
 
   // フルスクリーン状態変化と PWA インストールプロンプトを監視
   useEffect(() => {
@@ -807,6 +827,190 @@ export function App() {
     pushToast('レイアウトテンプレートを削除しました。');
   };
 
+  /** 起動元ペイン矩形（またはワークスペース中央）から新規ワイプの初期位置比率を算出する */
+  const computeInitialOverlayPos = useCallback((anchorRect?: DOMRect): { x: number; y: number } => {
+    const existingCount = workspaceRef.current.overlays.length;
+    const offset = existingCount * 0.035;
+    const stageRect = workspaceStageRef.current?.getBoundingClientRect();
+
+    if (anchorRect && stageRect && stageRect.width > 0 && stageRect.height > 0) {
+      const targetX = anchorRect.left + anchorRect.width * 0.72 - stageRect.left;
+      const targetY = anchorRect.top + anchorRect.height * 0.72 - stageRect.top;
+      return {
+        x: clampOverlayPosition(targetX / stageRect.width - offset),
+        y: clampOverlayPosition(targetY / stageRect.height - offset)
+      };
+    }
+
+    return {
+      x: clampOverlayPosition(0.5 + offset),
+      y: clampOverlayPosition(0.5 + offset)
+    };
+  }, []);
+
+  const addOverlayFromMedia = useCallback(
+    (
+      media: {
+        mediaKey: string;
+        fileName: string;
+        mimeType?: string;
+        fileSize?: number;
+      },
+      anchorRect?: DOMRect,
+      transform?: MediaTransform,
+      sourceLabel?: string
+    ) => {
+      const pos = computeInitialOverlayPos(anchorRect);
+      const result = addOverlayWipe(workspaceRef.current, {
+        mediaKey: media.mediaKey,
+        fileName: media.fileName,
+        mimeType: media.mimeType,
+        fileSize: media.fileSize,
+        shape: 'circle',
+        x: pos.x,
+        y: pos.y,
+        transform: transform ? { ...transform } : { ...DEFAULT_TRANSFORM }
+      });
+      if (!result.ok) {
+        pushToast(result.reason ?? `ワイプは最大 ${MAX_OVERLAYS} 個までです。`, 'error');
+        return;
+      }
+      setWorkspace(result.state);
+      pushToast(
+        sourceLabel
+          ? `${sourceLabel}からワイプを追加しました: ${media.fileName}`
+          : `ワイプを追加しました: ${media.fileName}`,
+        'success'
+      );
+    },
+    [computeInitialOverlayPos, pushToast]
+  );
+
+  const handleAddOverlayFromNewImage = useCallback(
+    async (anchorRect?: DOMRect) => {
+      if (workspaceRef.current.overlays.length >= MAX_OVERLAYS) {
+        pushToast(`ワイプは最大 ${MAX_OVERLAYS} 個までです。`, 'error');
+        return;
+      }
+      const selected = await pickSingleImageFile();
+      if (!selected) return;
+      registerMediaBlob(selected.mediaKey, selected.file);
+      addOverlayFromMedia(selected, anchorRect);
+    },
+    [addOverlayFromMedia, pushToast]
+  );
+
+  const handleAddOverlayFromCurrentImage = useCallback(
+    (paneId: string, anchorRect?: DOMRect) => {
+      const targetPane = workspaceRef.current.panes[paneId];
+      const currentItem = targetPane?.items[targetPane.currentIndex];
+      if (!targetPane || targetPane.kind !== 'image' || !currentItem) {
+        pushToast('切り抜き元の画像が表示されていません。', 'error');
+        return;
+      }
+      addOverlayFromMedia(currentItem, anchorRect, currentItem.transform, '表示中の画像');
+    },
+    [addOverlayFromMedia, pushToast]
+  );
+
+  const handleAddOverlayFromVideoBlob = useCallback(
+    (blob: Blob, fileName: string, anchorRect?: DOMRect) => {
+      if (workspaceRef.current.overlays.length >= MAX_OVERLAYS) {
+        pushToast(`ワイプは最大 ${MAX_OVERLAYS} 個までです。`, 'error');
+        return;
+      }
+      const rand = Math.random().toString(36).slice(2, 8);
+      const mediaKey = `overlay-capture:${Date.now()}:${rand}:${fileName}`;
+      registerMediaBlob(mediaKey, blob);
+      addOverlayFromMedia(
+        {
+          mediaKey,
+          fileName,
+          mimeType: blob.type || 'image/png',
+          fileSize: blob.size
+        },
+        anchorRect,
+        DEFAULT_TRANSFORM,
+        '動画フレーム'
+      );
+    },
+    [addOverlayFromMedia, pushToast]
+  );
+
+  const handleUpdateOverlay = useCallback((overlayId: string, patch: OverlayWipePatch) => {
+    setWorkspace((prev) => updateOverlayWipe(prev, overlayId, patch));
+  }, []);
+
+  const handleRemoveOverlay = useCallback(
+    (overlayId: string) => {
+      setWorkspace((prev) => removeOverlayWipe(prev, overlayId));
+      pushToast('ワイプを削除しました。');
+    },
+    [pushToast]
+  );
+
+  const handleBringOverlayToFront = useCallback((overlayId: string) => {
+    setWorkspace((prev) => bringOverlayToFront(prev, overlayId));
+  }, []);
+
+  const handleSetAllOverlaysLocked = useCallback(
+    (locked: boolean) => {
+      setWorkspace((prev) => setAllOverlaysLocked(prev, locked));
+      pushToast(
+        locked
+          ? 'すべてのワイプをロックしました。'
+          : 'すべてのワイプのロックを解除しました。'
+      );
+    },
+    [pushToast]
+  );
+
+  const handleSetAllOverlaysVisible = useCallback((visible: boolean) => {
+    setWorkspace((prev) => setAllOverlaysVisible(prev, visible));
+  }, []);
+
+  const handleReplaceOverlayByDialog = useCallback(
+    async (overlayId: string) => {
+      const selected = await pickSingleImageFile();
+      if (!selected) return;
+      registerMediaBlob(selected.mediaKey, selected.file);
+      setWorkspace((prev) =>
+        updateOverlayWipe(prev, overlayId, {
+          mediaKey: selected.mediaKey,
+          fileName: selected.fileName,
+          mimeType: selected.mimeType || undefined,
+          fileSize: selected.fileSize,
+          transform: { ...DEFAULT_TRANSFORM }
+        })
+      );
+      pushToast(`ワイプ画像を差し替えました: ${selected.fileName}`, 'success');
+    },
+    [pushToast]
+  );
+
+  const handleReplaceOverlayByDataTransfer = useCallback(
+    async (overlayId: string, dataTransfer: DataTransfer) => {
+      const files = await extractDroppedFiles(dataTransfer, 'image');
+      if (files.length === 0) {
+        pushToast('ワイプに使える画像ファイルが見つかりませんでした。', 'error');
+        return;
+      }
+      const next = files[0];
+      registerMediaBlob(next.mediaKey, next.file);
+      setWorkspace((prev) =>
+        updateOverlayWipe(prev, overlayId, {
+          mediaKey: next.mediaKey,
+          fileName: next.fileName,
+          mimeType: next.mimeType || undefined,
+          fileSize: next.fileSize,
+          transform: { ...DEFAULT_TRANSFORM }
+        })
+      );
+      pushToast(`ワイプ画像を差し替えました: ${next.fileName}`, 'success');
+    },
+    [pushToast]
+  );
+
   const paneIds = collectPaneIds(workspace.layout);
   const paneCount = paneIds.length;
   const videoCount = countVideoPanes(workspace.panes, workspace.layout);
@@ -818,6 +1022,7 @@ export function App() {
   const canSplit = paneCount < 8;
   const canClose = paneCount > 1;
   const canSwitchToVideo = videoCount < 3;
+  const canAddOverlay = workspace.overlays.length < MAX_OVERLAYS;
 
   return (
     <div
@@ -831,6 +1036,7 @@ export function App() {
         videoCount={videoCount}
         imageCount={imagePanes.length}
         templateCount={layoutTemplates.length}
+        overlays={workspace.overlays}
         theaterMode={isImmersive}
         isFullscreen={isFullscreen}
         canInstallPwa={Boolean(installPromptEvent)}
@@ -840,6 +1046,14 @@ export function App() {
         onPauseAll={() => handleSetAllPlaying(false)}
         onMuteAll={handleMuteAll}
         onOpenBulkSlideshow={() => setBulkSlideshowModalOpen(true)}
+        onAddOverlayFromNewImage={() => {
+          void handleAddOverlayFromNewImage();
+        }}
+        onUpdateOverlay={handleUpdateOverlay}
+        onRemoveOverlay={handleRemoveOverlay}
+        onBringOverlayToFront={handleBringOverlayToFront}
+        onSetAllOverlaysLocked={handleSetAllOverlaysLocked}
+        onSetAllOverlaysVisible={handleSetAllOverlaysVisible}
         onOpenPresets={() => {
           void handleOpenPresets();
         }}
@@ -878,7 +1092,7 @@ export function App() {
         </button>
       )}
 
-      <main className="workspace-stage">
+      <main ref={workspaceStageRef} className="workspace-stage">
         <SplitTree
           node={workspace.layout}
           onResizeSplit={handleResizeSplit}
@@ -896,6 +1110,7 @@ export function App() {
                 canSplit={canSplit}
                 canClose={canClose}
                 canSwitchToVideo={canSwitchToVideo}
+                canAddOverlay={canAddOverlay}
                 onActivate={(id) => setWorkspace((prev) => ({ ...prev, activePaneId: id }))}
                 onSplit={handleSplit}
                 onClose={handleClosePane}
@@ -916,9 +1131,26 @@ export function App() {
                 onMoveItem={handleMoveItem}
                 onRemoveItem={handleRemoveItem}
                 onClearItems={handleClearItems}
+                onAddOverlayFromNewImage={(rect) => {
+                  void handleAddOverlayFromNewImage(rect);
+                }}
+                onAddOverlayFromCurrentImage={handleAddOverlayFromCurrentImage}
+                onAddOverlayFromVideoBlob={handleAddOverlayFromVideoBlob}
                 onNotify={pushToast}
               />
             );
+          }}
+        />
+        <OverlayLayer
+          overlays={workspace.overlays}
+          onUpdateOverlay={handleUpdateOverlay}
+          onRemoveOverlay={handleRemoveOverlay}
+          onBringToFront={handleBringOverlayToFront}
+          onReplaceImageByDialog={(id) => {
+            void handleReplaceOverlayByDialog(id);
+          }}
+          onReplaceImageByDataTransfer={(id, dt) => {
+            void handleReplaceOverlayByDataTransfer(id, dt);
           }}
         />
       </main>

@@ -12,8 +12,16 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { saveCapturedFrameBlob } from '../services/filePicker';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState
+} from 'react';
+import { buildFrameFileName, saveCapturedFrameBlob } from '../services/filePicker';
 import { getMediaUrl } from '../services/mediaRegistry';
 import {
   clampNumber,
@@ -87,26 +95,43 @@ function estimateFrameDurationFromSamples(samples: number[]): number {
   return median;
 }
 
+export interface VideoStageHandle {
+  /** 現在表示中の動画フレーム（ズーム・パン適用済み・余白除外）をPNG Blobとして切り出す */
+  captureFrameBlob: () => Promise<{
+    ok: boolean;
+    blob?: Blob;
+    sourceFileName?: string;
+    fileName?: string;
+    currentTimeSec?: number;
+    width?: number;
+    height?: number;
+    error?: string;
+  }>;
+}
+
 /**
  * 動画窓（MP4 / MOV / M4V / WebM）の再生ステージ
  * - 個別アイテムごとのズーム＆パン適用
  * - 複数動画のリストループ再生、シーク、ミュート・音量・再生速度同期
  * - コマ送り、および表示範囲の元解像度PNG保存（モバイル共有シート／ダウンロード対応）
  */
-export function VideoStage({
-  pane,
-  isActive,
-  shortcutsEnabled,
-  onTogglePlay,
-  onPause,
-  onToggleMute,
-  onChangeVolume,
-  onPrev,
-  onNext,
-  onEndedItem,
-  onUpdateItemLoopRange,
-  onNotify
-}: VideoStageProps) {
+export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function VideoStage(
+  {
+    pane,
+    isActive,
+    shortcutsEnabled,
+    onTogglePlay,
+    onPause,
+    onToggleMute,
+    onChangeVolume,
+    onPrev,
+    onNext,
+    onEndedItem,
+    onUpdateItemLoopRange,
+    onNotify
+  },
+  ref
+) {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const frameDurationRef = useRef<number>(DEFAULT_FRAME_DURATION_SEC);
@@ -334,10 +359,12 @@ export function VideoStage({
   );
 
   /**
-   * 現在の表示範囲（ズーム・パン適用済み・余白除外）を元動画解像度のPNGで保存する
+   * 現在の表示範囲（ズーム・パン適用済み・余白除外）を元動画解像度のPNG Blobとして切り出す
    */
-  const captureFrame = useCallback(async () => {
-    if (isCapturing || !currentItem) return;
+  const captureFrameBlob = useCallback(async () => {
+    if (!currentItem) {
+      return { ok: false, error: '表示中の動画がありません。' };
+    }
 
     const video = videoRef.current;
     const layer = layerRef.current;
@@ -348,8 +375,7 @@ export function VideoStage({
       video.videoWidth <= 0 ||
       video.videoHeight <= 0
     ) {
-      onNotify('動画フレームがまだ読み込まれていません。', 'error');
-      return;
+      return { ok: false, error: '動画フレームがまだ読み込まれていません。' };
     }
 
     const stageRect = layer.getBoundingClientRect();
@@ -362,11 +388,9 @@ export function VideoStage({
     );
 
     if (!crop) {
-      onNotify('表示領域内に映像が収まっていないため保存できませんでした。', 'error');
-      return;
+      return { ok: false, error: '表示領域内に映像が収まっていないため保存できませんでした。' };
     }
 
-    setIsCapturing(true);
     try {
       const canvas = document.createElement('canvas');
       canvas.width = crop.width;
@@ -374,8 +398,7 @@ export function VideoStage({
 
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        onNotify('静止画の生成コンテキストを作成できませんでした。', 'error');
-        return;
+        return { ok: false, error: '静止画の生成コンテキストを作成できませんでした。' };
       }
 
       // 元動画の1:1ピクセルを切り出すため補間は無効化する
@@ -397,14 +420,53 @@ export function VideoStage({
       });
 
       if (!blob) {
-        onNotify('PNG画像のエンコードに失敗しました。', 'error');
+        return { ok: false, error: 'PNG画像のエンコードに失敗しました。' };
+      }
+
+      const currentTimeSec = video.currentTime;
+      return {
+        ok: true,
+        blob,
+        sourceFileName: currentItem.fileName,
+        fileName: buildFrameFileName(currentItem.fileName, currentTimeSec),
+        currentTimeSec,
+        width: crop.width,
+        height: crop.height
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : '静止画の保存に失敗しました。'
+      };
+    }
+  }, [currentItem]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      captureFrameBlob
+    }),
+    [captureFrameBlob]
+  );
+
+  /**
+   * 現在の表示範囲（ズーム・パン適用済み・余白除外）を元動画解像度のPNGで保存する
+   */
+  const captureFrame = useCallback(async () => {
+    if (isCapturing || !currentItem) return;
+
+    setIsCapturing(true);
+    try {
+      const captured = await captureFrameBlob();
+      if (!captured.ok || !captured.blob || !captured.sourceFileName) {
+        onNotify(captured.error ?? '静止画の保存に失敗しました。', 'error');
         return;
       }
 
       const res = await saveCapturedFrameBlob(
-        blob,
-        currentItem.fileName,
-        video.currentTime
+        captured.blob,
+        captured.sourceFileName,
+        captured.currentTimeSec ?? 0
       );
 
       if (res.canceled) {
@@ -427,21 +489,18 @@ export function VideoStage({
         setShowCaptureFlash(false);
       }, 240);
 
+      const sizeLabel =
+        captured.width && captured.height ? ` (${captured.width}×${captured.height})` : '';
       onNotify(
         res.method === 'share'
-          ? `静止画を共有しました: ${res.fileName} (${crop.width}×${crop.height})`
-          : `静止画を保存しました: ${res.fileName} (${crop.width}×${crop.height})`,
+          ? `静止画を共有しました: ${res.fileName}${sizeLabel}`
+          : `静止画を保存しました: ${res.fileName}${sizeLabel}`,
         'success'
-      );
-    } catch (error) {
-      onNotify(
-        error instanceof Error ? error.message : '静止画の保存に失敗しました。',
-        'error'
       );
     } finally {
       setIsCapturing(false);
     }
-  }, [currentItem, isCapturing, onNotify]);
+  }, [captureFrameBlob, currentItem, isCapturing, onNotify]);
 
   // アクティブ動画窓のみショートカット（, / . でコマ送り、S でPNG保存）を受け付ける
   useEffect(() => {
@@ -842,4 +901,4 @@ export function VideoStage({
       </div>
     </>
   );
-}
+});

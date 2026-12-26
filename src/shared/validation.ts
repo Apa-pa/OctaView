@@ -4,6 +4,7 @@ import {
   IMAGE_EXTENSIONS,
   MAX_FADE_MS,
   MAX_INTERVAL_SEC,
+  MAX_OVERLAYS,
   MAX_PANES,
   MAX_SPLIT_RATIO,
   MAX_VIDEO_PANES,
@@ -19,12 +20,14 @@ import {
   createInitialWorkspace,
   generateId
 } from './layout';
+import { normalizeOverlayWipe } from './overlay';
 import { DEFAULT_TRANSFORM, clampNumber, clampTransform } from './transform';
 import type {
   CustomLayoutTemplateRecord,
   LayoutNode,
   MediaItem,
   MediaKind,
+  OverlayWipe,
   PaneBlueprint,
   PaneState,
   PasscodeHash,
@@ -311,10 +314,28 @@ export function normalizeWorkspaceState(raw: unknown): WorkspaceState {
       ? obj.activePaneId
       : paneIds[0];
 
+  const overlays: OverlayWipe[] = [];
+  if (Array.isArray(obj.overlays)) {
+    const seenOverlayIds = new Set<string>();
+    for (const rawOverlay of obj.overlays) {
+      if (overlays.length >= MAX_OVERLAYS) break;
+      const normalizedOverlay = normalizeOverlayWipe(rawOverlay);
+      if (!normalizedOverlay) continue;
+      const id = seenOverlayIds.has(normalizedOverlay.id)
+        ? generateId('overlay')
+        : normalizedOverlay.id;
+      seenOverlayIds.add(id);
+      overlays.push(
+        id === normalizedOverlay.id ? normalizedOverlay : { ...normalizedOverlay, id }
+      );
+    }
+  }
+
   return {
     layout,
     panes,
-    activePaneId
+    activePaneId,
+    overlays
   };
 }
 

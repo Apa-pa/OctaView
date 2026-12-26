@@ -47,3 +47,16 @@ export const PASSCODE_REGEX = /^\d{4}$/;
 
 /** パスコードハッシュ計算のPBKDF2反復回数 */
 export const PASSCODE_ITERATIONS = 100000;
+
+/** 同時配置できるオーバーレイワイプの最大数 */
+export const MAX_OVERLAYS = 3;
+
+/** オーバーレイワイプのサイズ比率（ワークスペース基準） */
+export const MIN_OVERLAY_SIZE = 0.08;
+export const MAX_OVERLAY_SIZE = 0.9;
+export const DEFAULT_OVERLAY_SIZE = 0.28;
+
+/** オーバーレイワイプの不透明度範囲・デフォルト */
+export const MIN_OVERLAY_OPACITY = 0.15;
+export const MAX_OVERLAY_OPACITY = 1.0;
+export const DEFAULT_OVERLAY_OPACITY = 1.0;

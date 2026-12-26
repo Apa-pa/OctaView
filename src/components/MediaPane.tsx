@@ -1,9 +1,12 @@
 import {
+  Camera,
   Columns2,
   Film,
   FolderPlus,
   Image as ImageIcon,
+  ImagePlus,
   ListVideo,
+  PictureInPicture2,
   Plus,
   RotateCcw,
   Rows2,
@@ -11,6 +14,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { extractDroppedFiles } from '../services/filePicker';
+import { MAX_OVERLAYS } from '../shared/constants';
 import type { SlideshowSettingsPatch } from '../shared/layout';
 import {
   DEFAULT_TRANSFORM,
@@ -27,7 +31,7 @@ import type {
 } from '../shared/types';
 import { ImageStage } from './ImageStage';
 import { PaneDrawer } from './PaneDrawer';
-import { VideoStage } from './VideoStage';
+import { VideoStage, type VideoStageHandle } from './VideoStage';
 
 interface MediaPaneProps {
   pane: PaneState;
@@ -36,6 +40,7 @@ interface MediaPaneProps {
   canSplit: boolean;
   canClose: boolean;
   canSwitchToVideo: boolean;
+  canAddOverlay: boolean;
   onActivate: (paneId: string) => void;
   onSplit: (paneId: string, direction: SplitDirection) => void;
   onClose: (paneId: string) => void;
@@ -56,6 +61,9 @@ interface MediaPaneProps {
   onMoveItem: (paneId: string, index: number, direction: -1 | 1) => void;
   onRemoveItem: (paneId: string, itemId: string) => void;
   onClearItems: (paneId: string) => void;
+  onAddOverlayFromNewImage: (anchorRect?: DOMRect) => void;
+  onAddOverlayFromCurrentImage: (paneId: string, anchorRect?: DOMRect) => void;
+  onAddOverlayFromVideoBlob: (blob: Blob, fileName: string, anchorRect?: DOMRect) => void;
   onNotify: (text: string, kind?: 'info' | 'success' | 'error') => void;
 }
 
@@ -76,6 +84,7 @@ export function MediaPane({
   canSplit,
   canClose,
   canSwitchToVideo,
+  canAddOverlay,
   onActivate,
   onSplit,
   onClose,
@@ -92,9 +101,14 @@ export function MediaPane({
   onMoveItem,
   onRemoveItem,
   onClearItems,
+  onAddOverlayFromNewImage,
+  onAddOverlayFromCurrentImage,
+  onAddOverlayFromVideoBlob,
   onNotify
 }: MediaPaneProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const videoStageRef = useRef<VideoStageHandle | null>(null);
+  const overlayMenuRef = useRef<HTMLDivElement | null>(null);
   const activePointersRef = useRef<Map<number, PointerPoint>>(new Map());
   const gestureRef = useRef<{
     itemId: string;
@@ -116,6 +130,8 @@ export function MediaPane({
   const [isDraggingPan, setIsDraggingPan] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [overlayMenuOpen, setOverlayMenuOpen] = useState(false);
+  const [isCapturingOverlay, setIsCapturingOverlay] = useState(false);
   const [adjustLock, setAdjustLock] = useState(false);
   const [showHud, setShowHud] = useState(false);
   const [touchControlsOpen, setTouchControlsOpen] = useState(false);
@@ -418,13 +434,53 @@ export function MediaPane({
   const zoomPercent = currentItem ? Math.round(currentItem.transform.scale * 100) : 100;
   const panXPct = currentItem ? Math.round(currentItem.transform.panX * 100) : 0;
   const panYPct = currentItem ? Math.round(currentItem.transform.panY * 100) : 0;
-  const controlsVisible = touchControlsOpen || adjustLock || drawerOpen || isEmpty;
+  const controlsVisible =
+    touchControlsOpen || adjustLock || drawerOpen || overlayMenuOpen || isEmpty;
+
+  useEffect(() => {
+    if (!overlayMenuOpen) return;
+    const handlePointerDownOutside = (e: PointerEvent) => {
+      if (overlayMenuRef.current && !overlayMenuRef.current.contains(e.target as Node)) {
+        setOverlayMenuOpen(false);
+      }
+    };
+    const handleKeyDownEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOverlayMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDownOutside);
+    window.addEventListener('keydown', handleKeyDownEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDownOutside);
+      window.removeEventListener('keydown', handleKeyDownEscape);
+    };
+  }, [overlayMenuOpen]);
+
+  const handleCaptureVideoOverlay = useCallback(async () => {
+    if (isCapturingOverlay || !canAddOverlay) return;
+    const anchorRect = stageRef.current?.getBoundingClientRect();
+    setOverlayMenuOpen(false);
+    setIsCapturingOverlay(true);
+    try {
+      const captured = await videoStageRef.current?.captureFrameBlob();
+      if (!captured || !captured.ok || !captured.blob || !captured.fileName) {
+        onNotify(captured?.error ?? '動画フレームの切り抜きに失敗しました。', 'error');
+        return;
+      }
+      onAddOverlayFromVideoBlob(captured.blob, captured.fileName, anchorRect);
+    } finally {
+      setIsCapturingOverlay(false);
+    }
+  }, [canAddOverlay, isCapturingOverlay, onAddOverlayFromVideoBlob, onNotify]);
 
   return (
     <section
       className={`media-pane ${isActive ? 'active-pane' : ''} ${isDragOver ? 'drag-over' : ''} ${
         drawerOpen ? 'drawer-open' : ''
-      } ${isEmpty ? 'is-empty' : ''} ${controlsVisible ? 'controls-visible' : ''}`}
+      } ${overlayMenuOpen ? 'overlay-menu-open' : ''} ${isEmpty ? 'is-empty' : ''} ${
+        controlsVisible ? 'controls-visible' : ''
+      }`}
       onMouseDown={() => onActivate(pane.id)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -491,6 +547,75 @@ export function MediaPane({
           >
             <ListVideo size={14} />
           </button>
+
+          <div ref={overlayMenuRef} className="pane-overlay-menu-wrap">
+            <button
+              type="button"
+              className={`btn-icon ${overlayMenuOpen ? 'active' : ''}`}
+              title={
+                canAddOverlay
+                  ? 'オーバーレイワイプを追加（最大3個）'
+                  : `ワイプは最大 ${MAX_OVERLAYS} 個までです`
+              }
+              onClick={() => setOverlayMenuOpen((v) => !v)}
+            >
+              <PictureInPicture2 size={14} />
+            </button>
+            {overlayMenuOpen && (
+              <div className="pane-overlay-menu" role="menu">
+                <div className="pane-overlay-menu-title">
+                  ワイプを追加（最大 {MAX_OVERLAYS} 個）
+                </div>
+                <button
+                  type="button"
+                  className="pane-overlay-menu-item"
+                  role="menuitem"
+                  disabled={!canAddOverlay}
+                  onClick={() => {
+                    const anchorRect = stageRef.current?.getBoundingClientRect();
+                    setOverlayMenuOpen(false);
+                    onAddOverlayFromNewImage(anchorRect);
+                  }}
+                >
+                  <ImagePlus size={14} />
+                  <span>新規画像を読み込む</span>
+                </button>
+                <button
+                  type="button"
+                  className="pane-overlay-menu-item"
+                  role="menuitem"
+                  disabled={!canAddOverlay || pane.kind !== 'image' || !currentItem}
+                  onClick={() => {
+                    const anchorRect = stageRef.current?.getBoundingClientRect();
+                    setOverlayMenuOpen(false);
+                    onAddOverlayFromCurrentImage(pane.id, anchorRect);
+                  }}
+                >
+                  <ImageIcon size={14} />
+                  <span>表示中の画像から切り抜く</span>
+                </button>
+                <button
+                  type="button"
+                  className="pane-overlay-menu-item"
+                  role="menuitem"
+                  disabled={
+                    !canAddOverlay || pane.kind !== 'video' || !currentItem || isCapturingOverlay
+                  }
+                  onClick={() => void handleCaptureVideoOverlay()}
+                >
+                  <Camera size={14} />
+                  <span>
+                    {isCapturingOverlay ? 'フレーム作成中...' : '表示中の動画から切り抜く'}
+                  </span>
+                </button>
+                {!canAddOverlay && (
+                  <div className="pane-overlay-menu-note">
+                    上限（{MAX_OVERLAYS}個）に達しています。既存のワイプを削除すると追加できます。
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="pane-header-group">
@@ -611,6 +736,7 @@ export function MediaPane({
           />
         ) : (
           <VideoStage
+            ref={videoStageRef}
             pane={pane}
             isActive={isActive}
             shortcutsEnabled={shortcutsEnabled}

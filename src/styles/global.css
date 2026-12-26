@@ -330,6 +330,8 @@ button:disabled {
 
 /* メインキャンバス */
 .workspace-stage {
+  position: relative;
+  overflow: hidden;
   flex: 1;
   min-height: 0;
   padding: 6px calc(6px + var(--safe-right)) calc(6px + var(--safe-bottom))
@@ -487,10 +489,15 @@ button:disabled {
 
 .media-pane.controls-visible .pane-header,
 .media-pane.drawer-open .pane-header,
+.media-pane.overlay-menu-open .pane-header,
 .media-pane.is-empty .pane-header {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+}
+
+.media-pane.overlay-menu-open .pane-header {
+  overflow: visible;
 }
 
 @media (hover: hover) {
@@ -1680,5 +1687,495 @@ button:disabled {
 
   .toast-stack {
     align-items: center;
+  }
+}
+
+/* 窓ヘッダー用ワイプ追加メニュー */
+.pane-overlay-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.pane-overlay-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 220px;
+  max-width: min(260px, 85cqw);
+  padding: 6px;
+  border-radius: var(--radius-md);
+  background: var(--bg-glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pane-overlay-menu-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 4px 8px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 2px;
+}
+
+.pane-overlay-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-align: left;
+  transition: background 0.14s ease;
+}
+
+.pane-overlay-menu-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: #fff;
+}
+
+.pane-overlay-menu-item:disabled {
+  color: var(--text-muted);
+  opacity: 0.5;
+}
+
+.pane-overlay-menu-note {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--warning);
+  padding: 6px 8px 2px;
+}
+
+/* ツールバーのワイプ管理ポップオーバー（固定配置で横スクロール見切れ回避） */
+.overlay-toolbar-btn.active {
+  border-color: rgba(79, 140, 255, 0.65);
+  background: var(--accent-soft);
+  color: #fff;
+}
+
+.overlay-toolbar-btn.limit-near {
+  color: var(--warning);
+  border-color: rgba(251, 191, 36, 0.4);
+}
+
+.toolbar-overlay-popover {
+  position: fixed;
+  width: min(320px, calc(100vw - 16px));
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(14px);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overlay-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.overlay-popover-add-btn {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.overlay-popover-bulk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.overlay-popover-bulk .btn {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.overlay-popover-empty {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 12px 6px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.overlay-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.overlay-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+}
+
+.overlay-popover-item.is-hidden {
+  opacity: 0.58;
+}
+
+.overlay-shape-chip {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: #cfe0ff;
+}
+
+.overlay-popover-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.overlay-popover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.overlay-popover-actions .btn-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.overlay-popover-actions .btn-icon.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* アプリ内オーバーレイワイプ層（窓またぎ・形状外クリック透過） */
+.overlay-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.overlay-wipe-frame {
+  position: absolute;
+  pointer-events: none;
+}
+
+.overlay-wipe-surface {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+  background: rgba(9, 11, 15, 0.72);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+  transition: box-shadow 0.16s ease;
+}
+
+.overlay-wipe-frame.is-interacting .overlay-wipe-surface {
+  cursor: grabbing;
+}
+
+.overlay-wipe-frame.is-adjust-mode .overlay-wipe-surface {
+  cursor: move;
+}
+
+.overlay-wipe-frame.is-locked .overlay-wipe-surface {
+  pointer-events: none;
+  cursor: default;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+}
+
+.overlay-wipe-surface.shape-circle,
+.overlay-wipe-surface.shape-ellipse,
+.overlay-wipe-outline.shape-circle,
+.overlay-wipe-outline.shape-ellipse {
+  border-radius: 50%;
+}
+
+.overlay-wipe-surface.shape-rect,
+.overlay-wipe-outline.shape-rect {
+  border-radius: 8px;
+}
+
+.overlay-wipe-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform-origin: center center;
+  pointer-events: none;
+  display: block;
+}
+
+.overlay-wipe-error {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--danger);
+  font-size: 11px;
+  background: rgba(20, 12, 16, 0.88);
+  pointer-events: none;
+}
+
+.overlay-adjust-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(79, 140, 255, 0.88);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.overlay-wipe-outline {
+  position: absolute;
+  inset: 0;
+  border: 2px solid transparent;
+  pointer-events: none;
+  transition: border-color 0.14s ease;
+}
+
+.overlay-wipe-frame.is-selected .overlay-wipe-outline,
+.overlay-wipe-frame.is-interacting .overlay-wipe-outline,
+.overlay-wipe-frame.is-adjust-mode .overlay-wipe-outline,
+.overlay-wipe-frame.is-drag-over .overlay-wipe-outline {
+  border-color: rgba(79, 140, 255, 0.85);
+}
+
+@media (hover: hover) {
+  .overlay-wipe-frame:hover .overlay-wipe-outline {
+    border-color: rgba(79, 140, 255, 0.85);
+  }
+}
+
+.overlay-wipe-frame.is-drag-over .overlay-wipe-outline {
+  border-style: dashed;
+  border-color: #fff;
+}
+
+.overlay-resize-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--accent);
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.overlay-wipe-frame.is-selected .overlay-resize-handle,
+.overlay-wipe-frame.is-interacting .overlay-resize-handle,
+.overlay-wipe-frame.is-adjust-mode .overlay-resize-handle {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .overlay-wipe-frame:hover .overlay-resize-handle {
+    opacity: 1;
+  }
+}
+
+.overlay-resize-handle:hover {
+  transform: scale(1.18);
+}
+
+.overlay-resize-handle.corner-nw {
+  top: -6px;
+  left: -6px;
+  cursor: nwse-resize;
+}
+
+.overlay-resize-handle.corner-ne {
+  top: -6px;
+  right: -6px;
+  cursor: nesw-resize;
+}
+
+.overlay-resize-handle.corner-sw {
+  bottom: -6px;
+  left: -6px;
+  cursor: nesw-resize;
+}
+
+.overlay-resize-handle.corner-se {
+  bottom: -6px;
+  right: -6px;
+  cursor: nwse-resize;
+}
+
+.overlay-mini-toolbar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: var(--bg-glass-strong);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.14s ease, visibility 0.14s ease;
+}
+
+.overlay-mini-toolbar.position-above {
+  bottom: calc(100% + 8px);
+}
+
+.overlay-mini-toolbar.position-below {
+  top: calc(100% + 8px);
+}
+
+.overlay-mini-toolbar::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 10px;
+}
+
+.overlay-mini-toolbar.position-above::after {
+  top: 100%;
+}
+
+.overlay-mini-toolbar.position-below::after {
+  bottom: 100%;
+}
+
+.overlay-wipe-frame.is-selected .overlay-mini-toolbar,
+.overlay-wipe-frame.is-interacting .overlay-mini-toolbar,
+.overlay-wipe-frame.is-adjust-mode .overlay-mini-toolbar,
+.overlay-mini-toolbar:focus-within {
+  opacity: 1;
+  visibility: visible;
+}
+
+@media (hover: hover) {
+  .overlay-wipe-frame:hover .overlay-mini-toolbar,
+  .overlay-mini-toolbar:hover {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.overlay-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.overlay-tool-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.overlay-tool-btn.active {
+  background: var(--accent-soft);
+  color: #fff;
+}
+
+.overlay-tool-btn.danger:hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.overlay-tool-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}
+
+.overlay-opacity-slider {
+  width: 56px;
+  height: 4px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .overlay-resize-handle {
+    width: 18px;
+    height: 18px;
+  }
+
+  .overlay-resize-handle.corner-nw {
+    top: -9px;
+    left: -9px;
+  }
+
+  .overlay-resize-handle.corner-ne {
+    top: -9px;
+    right: -9px;
+  }
+
+  .overlay-resize-handle.corner-sw {
+    bottom: -9px;
+    left: -9px;
+  }
+
+  .overlay-resize-handle.corner-se {
+    bottom: -9px;
+    right: -9px;
+  }
+
+  .overlay-tool-btn {
+    width: 28px;
+    height: 28px;
   }
 }

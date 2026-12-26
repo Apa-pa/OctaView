@@ -13,6 +13,7 @@ import {
   splitPane,
   updateSplitRatio
 } from '../src/shared/layout';
+import { addOverlayWipe } from '../src/shared/overlay';
 import { DEFAULT_TRANSFORM } from '../src/shared/transform';
 
 describe('layout', () => {
@@ -149,5 +150,42 @@ describe('layout', () => {
     expect(result.state.panes[ids[0]].transition).toBe('fade');
     expect(result.state.panes[ids[0]].fadeDurationMs).toBe(800);
     expect(result.state.panes[ids[3]].intervalSec).toBe(origVideoInterval);
+  });
+
+  it('splitPane / closePane / applyLayoutTemplate / applyCustomLayoutTemplate でワイプが期待通りに維持・初期化される', () => {
+    let ws = createInitialWorkspace();
+    ws = addOverlayWipe(ws, {
+      id: 'ov-1',
+      mediaKey: 'k-ov-1',
+      fileName: 'wipe.png',
+      shape: 'ellipse'
+    }).state;
+
+    const firstId = collectPaneIds(ws.layout)[0];
+    const afterSplit = splitPane(ws, firstId, 'horizontal').state;
+    expect(afterSplit.overlays).toHaveLength(1);
+    expect(afterSplit.overlays[0].id).toBe('ov-1');
+
+    const afterClose = closePane(afterSplit, collectPaneIds(afterSplit.layout)[0]).state;
+    expect(afterClose.overlays).toHaveLength(1);
+
+    const afterTemplate = applyLayoutTemplate(afterClose, 'grid-2x2');
+    expect(afterTemplate.overlays).toHaveLength(1);
+
+    const blueprint = extractLayoutBlueprint(createInitialWorkspace());
+    const tmpl = {
+      id: 'tmpl-ov',
+      name: 'ワイプ維持テスト',
+      updatedAt: '2026-12-26T00:00:00.000Z',
+      layout: blueprint.layout,
+      panes: blueprint.panes
+    };
+
+    const kept = applyCustomLayoutTemplate(afterTemplate, tmpl, 'keep-media');
+    expect(kept.overlays).toHaveLength(1);
+    expect(kept.overlays[0].id).toBe('ov-1');
+
+    const emptied = applyCustomLayoutTemplate(afterTemplate, tmpl, 'empty');
+    expect(emptied.overlays).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ import {
   updatePresetPasscode
 } from '../src/services/storage';
 import { createInitialWorkspace, extractLayoutBlueprint } from '../src/shared/layout';
+import { addOverlayWipe } from '../src/shared/overlay';
 import { DEFAULT_TRANSFORM } from '../src/shared/transform';
 
 async function deleteTestDb(): Promise<void> {
@@ -167,5 +168,46 @@ describe('storage (IndexedDB)', () => {
 
     const afterDelete = await deleteLayoutTemplateRecord(tmpl.id);
     expect(afterDelete).toHaveLength(0);
+  });
+
+  it('オーバーレイワイプ（動画切り抜きBlob含む）の保存・復元・overlayCount・GCが機能する', async () => {
+    const wipeKey = 'overlay-capture:1700000000:abc123:demo_frame_00m05s00.png';
+    registerMediaBlob(wipeKey, new Blob(['wipe-png'], { type: 'image/png' }));
+
+    const ws = addOverlayWipe(createInitialWorkspace(), {
+      mediaKey: wipeKey,
+      fileName: 'demo_frame_00m05s00.png',
+      mimeType: 'image/png',
+      fileSize: 8,
+      shape: 'circle'
+    }).state;
+
+    const saved = await savePresetRecord({ name: 'ワイプ込み', state: ws });
+    expect(saved.ok).toBe(true);
+    expect(saved.preset?.overlayCount).toBe(1);
+    expect(await getStorageSummary()).toEqual({
+      presetCount: 1,
+      mediaBlobCount: 1,
+      totalBytes: 8
+    });
+
+    // レジストリ初期化後にプリセットから復元できること
+    resetMediaRegistry();
+    expect(getMediaUrl(wipeKey)).toBeNull();
+
+    const loaded = await loadPresetRecord(saved.preset!.id);
+    expect(loaded.ok).toBe(true);
+    expect(loaded.missingCount).toBe(0);
+    expect(loaded.preset?.state.overlays).toHaveLength(1);
+    expect(getMediaUrl(wipeKey)).not.toBeNull();
+
+    // プリセット削除でワイプBlobもGCされること
+    const deleted = await deletePresetRecord(saved.preset!.id);
+    expect(deleted.ok).toBe(true);
+    expect(await getStorageSummary()).toEqual({
+      presetCount: 0,
+      mediaBlobCount: 0,
+      totalBytes: 0
+    });
   });
 });

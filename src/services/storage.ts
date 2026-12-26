@@ -133,7 +133,7 @@ function formatStorageError(error: unknown, fallback: string): string {
 }
 
 /**
- * ワークスペース内の全メディアキーを収集する
+ * ワークスペース内の全メディアキーを収集する（ワイプ画像も含む）
  */
 function collectWorkspaceMediaKeys(state: WorkspaceState): Set<string> {
   const keys = new Set<string>();
@@ -144,6 +144,11 @@ function collectWorkspaceMediaKeys(state: WorkspaceState): Set<string> {
       if (item.mediaKey) {
         keys.add(item.mediaKey);
       }
+    }
+  }
+  for (const overlay of state.overlays) {
+    if (overlay.mediaKey) {
+      keys.add(overlay.mediaKey);
     }
   }
   return keys;
@@ -212,6 +217,20 @@ async function persistWorkspaceBlobs(db: IDBDatabase, state: WorkspaceState): Pr
     }
   }
 
+  for (const overlay of state.overlays) {
+    if (!overlay.mediaKey || seenKeys.has(overlay.mediaKey)) continue;
+    seenKeys.add(overlay.mediaKey);
+    const blob = getMediaBlob(overlay.mediaKey);
+    if (!blob) continue;
+    itemsToSave.push({
+      mediaKey: overlay.mediaKey,
+      blob,
+      fileName: overlay.fileName,
+      mimeType: overlay.mimeType || blob.type || 'image/png',
+      updatedAt: now
+    });
+  }
+
   if (itemsToSave.length === 0) return;
 
   // 既に存在するキーは重複書き込みを避ける
@@ -276,7 +295,8 @@ export function toPresetListItem(record: PresetRecord): PresetListItem {
     paneCount: countPanes(record.state.layout),
     videoPaneCount: countVideoPanes(record.state.panes, record.state.layout),
     imageMediaCount,
-    videoMediaCount
+    videoMediaCount,
+    overlayCount: record.state.overlays.length
   };
 }
 
@@ -420,7 +440,7 @@ export async function loadPresetRecord(
         })
       );
 
-      // 各アイテム単位で欠損件数をカウント（ランタイムにすでにある場合も許容）
+      // 各アイテムおよびワイプ単位で欠損件数をカウント（ランタイムにすでにある場合も許容）
       for (const paneId of collectPaneIds(target.state.layout)) {
         const pane = target.state.panes[paneId];
         if (!pane) continue;
@@ -428,6 +448,11 @@ export async function loadPresetRecord(
           if (!loadedKeys.has(item.mediaKey) && !getMediaBlob(item.mediaKey)) {
             missingCount += 1;
           }
+        }
+      }
+      for (const overlay of target.state.overlays) {
+        if (!loadedKeys.has(overlay.mediaKey) && !getMediaBlob(overlay.mediaKey)) {
+          missingCount += 1;
         }
       }
     }
