@@ -1,4 +1,4 @@
-import { Eye } from 'lucide-react';
+import { Eye, Minimize2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BulkSlideshowModal } from './components/BulkSlideshowModal';
 import { LayoutTemplateModal } from './components/LayoutTemplateModal';
@@ -12,7 +12,12 @@ import {
   pickMediaFiles,
   pickMediaFolder
 } from './services/filePicker';
-import { getIsFullscreen, toggleDocumentFullscreen } from './services/fullscreen';
+import {
+  getIsFullscreen,
+  isIosDevice,
+  isStandalonePwa,
+  toggleDocumentFullscreen
+} from './services/fullscreen';
 import { clearUnusedMedia, registerMediaBlob } from './services/mediaRegistry';
 import {
   deleteLayoutTemplateRecord,
@@ -95,13 +100,18 @@ export function App() {
   const [layoutTemplateModalOpen, setLayoutTemplateModalOpen] = useState(false);
   const [bulkSlideshowModalOpen, setBulkSlideshowModalOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(() => getIsFullscreen());
+  const [nativeFullscreen, setNativeFullscreen] = useState(() => getIsFullscreen());
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [installPromptEvent, setInstallPromptEvent] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
+  const hasShownPwaHintRef = useRef(false);
+
+  const isFullscreen = nativeFullscreen || pseudoFullscreen;
+  const isImmersive = theaterMode || pseudoFullscreen;
 
   const pushToast = useCallback((text: string, kind: ToastMessage['kind'] = 'info') => {
     const id = generateId('toast');
@@ -156,7 +166,7 @@ export function App() {
   // フルスクリーン状態変化と PWA インストールプロンプトを監視
   useEffect(() => {
     const handleFsChange = () => {
-      setIsFullscreen(getIsFullscreen());
+      setNativeFullscreen(getIsFullscreen());
     };
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
@@ -181,18 +191,31 @@ export function App() {
   }, [pushToast]);
 
   const handleToggleFullscreen = useCallback(async () => {
-    const res = await toggleDocumentFullscreen();
-    if (res.unsupported) {
-      pushToast(
-        'iPhoneでは共有メニューから「ホーム画面に追加」すると全画面表示で使えます。',
-        'info'
-      );
+    // アプリ内全画面モード中ならそのまま解除
+    if (pseudoFullscreen) {
+      setPseudoFullscreen(false);
       return;
     }
+
+    const res = await toggleDocumentFullscreen();
     if (res.ok) {
-      setIsFullscreen(res.isFullscreen);
+      setNativeFullscreen(res.isFullscreen);
+      return;
     }
-  }, [pushToast]);
+
+    // フルスクリーンAPI非対応または開始失敗時はアプリ内全画面モードへフォールバック
+    if (res.unsupported || res.failedToEnter) {
+      setPseudoFullscreen(true);
+      // すでにPWA起動中の場合は案内トーストを表示しない
+      if (!isStandalonePwa() && isIosDevice() && !hasShownPwaHintRef.current) {
+        hasShownPwaHintRef.current = true;
+        pushToast(
+          '画面を最大表示にしました。ブラウザのバーも隠すには共有メニューから「ホーム画面に追加」して起動してください。',
+          'info'
+        );
+      }
+    }
+  }, [pseudoFullscreen, pushToast]);
 
   const handleInstallPwa = useCallback(async () => {
     if (!installPromptEvent) return;
@@ -231,9 +254,20 @@ export function App() {
         return;
       }
 
+      if (e.key === 'Escape' && pseudoFullscreen) {
+        e.preventDefault();
+        setPseudoFullscreen(false);
+        return;
+      }
+
       if (e.key.toLowerCase() === 'h') {
         e.preventDefault();
-        setTheaterMode((v) => !v);
+        if (pseudoFullscreen) {
+          setPseudoFullscreen(false);
+          setTheaterMode(false);
+        } else {
+          setTheaterMode((v) => !v);
+        }
         return;
       }
 
@@ -277,7 +311,8 @@ export function App() {
     bulkSlideshowModalOpen,
     handleToggleFullscreen,
     layoutTemplateModalOpen,
-    presetModalOpen
+    presetModalOpen,
+    pseudoFullscreen
   ]);
 
   const appendPickedFiles = useCallback(
@@ -785,14 +820,18 @@ export function App() {
   const canSwitchToVideo = videoCount < 3;
 
   return (
-    <div className={`app-shell ${theaterMode ? 'theater-mode' : ''}`}>
+    <div
+      className={`app-shell ${isImmersive ? 'theater-mode' : ''} ${
+        pseudoFullscreen ? 'app-fullscreen' : ''
+      }`}
+    >
       <div className="theater-hover-zone" />
       <TopToolbar
         paneCount={paneCount}
         videoCount={videoCount}
         imageCount={imagePanes.length}
         templateCount={layoutTemplates.length}
-        theaterMode={theaterMode}
+        theaterMode={isImmersive}
         isFullscreen={isFullscreen}
         canInstallPwa={Boolean(installPromptEvent)}
         onApplyTemplate={handleApplyTemplate}
@@ -804,7 +843,14 @@ export function App() {
         onOpenPresets={() => {
           void handleOpenPresets();
         }}
-        onToggleTheater={() => setTheaterMode((v) => !v)}
+        onToggleTheater={() => {
+          if (pseudoFullscreen) {
+            setPseudoFullscreen(false);
+            setTheaterMode(false);
+          } else {
+            setTheaterMode((v) => !v);
+          }
+        }}
         onToggleFullscreen={() => {
           void handleToggleFullscreen();
         }}
@@ -813,15 +859,22 @@ export function App() {
         }}
       />
 
-      {theaterMode && (
+      {isImmersive && (
         <button
           type="button"
           className="theater-exit-fab"
-          title="UIを再表示 (Hキー)"
-          onClick={() => setTheaterMode(false)}
+          title={
+            pseudoFullscreen
+              ? '全画面表示を解除 (Esc / F11)'
+              : 'UIを再表示 (Hキー)'
+          }
+          onClick={() => {
+            setPseudoFullscreen(false);
+            setTheaterMode(false);
+          }}
         >
-          <Eye size={14} />
-          <span>UI表示</span>
+          {pseudoFullscreen ? <Minimize2 size={14} /> : <Eye size={14} />}
+          <span>{pseudoFullscreen ? '全画面解除' : 'UI表示'}</span>
         </button>
       )}
 
