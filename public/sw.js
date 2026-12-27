@@ -1,5 +1,5 @@
 // OctaView Web版 サービスワーカー（オフライン起動・静的アセットキャッシュ用）
-const CACHE_NAME = 'octaview-web-v4';
+const CACHE_NAME = 'octaview-web-v5';
 
 // 初回インストール時に事前キャッシュする基本アセット
 const PRECACHE_URLS = [

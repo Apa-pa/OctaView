@@ -61,6 +61,13 @@ body,
   .app-shell {
     height: 100%;
   }
+
+  /* iOS / iPadOS PWA 起動時: iPad 等で safe-area-inset-top が小さく返っても時計表示と被らないよう下限を確保 */
+  @supports (-webkit-touch-callout: none) {
+    .top-toolbar {
+      padding-top: max(env(safe-area-inset-top, 0px), 24px);
+    }
+  }
 }
 
 input,
@@ -101,10 +108,13 @@ button:disabled {
 
 /* 上部ツールバー（スマホ幅では横スクロール可能） */
 .top-toolbar {
-  padding-top: var(--safe-top);
+  position: sticky;
+  top: 0;
+  width: 100%;
+  padding-top: env(safe-area-inset-top, 0px);
   padding-left: var(--safe-left);
   padding-right: var(--safe-right);
-  background: var(--bg-surface);
+  background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
   z-index: 30;
