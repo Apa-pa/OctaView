@@ -9,17 +9,48 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { getMediaUrl } from '../services/mediaRegistry';
-import { toCssTransform } from '../shared/transform';
-import type { MediaItem, PaneState } from '../shared/types';
+import {
+  isQuarterTurnRotation,
+  toCssPanScaleTransform,
+  toCssRotationTransform
+} from '../shared/transform';
+import type { MediaItem, MediaRotation, PaneState } from '../shared/types';
 
 interface ImageStageProps {
   pane: PaneState;
   adjustLock: boolean;
   lastInteractionTick: number;
+  stageWidth: number;
+  stageHeight: number;
   onToggleAdjustLock: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
+}
+
+/**
+ * 回転角度に応じて要素の向きとサイズ（90°/270°時は幅・高さを入替）を組み立てる
+ */
+function buildRotatedMediaElementStyle(
+  rotation: MediaRotation | undefined,
+  stageWidth: number,
+  stageHeight: number
+): React.CSSProperties | undefined {
+  const rotationCss = toCssRotationTransform({ scale: 1, panX: 0, panY: 0, rotation });
+  if (rotationCss === 'none') {
+    return undefined;
+  }
+  if (isQuarterTurnRotation(rotation) && stageWidth > 0 && stageHeight > 0) {
+    return {
+      width: `${stageHeight}px`,
+      height: `${stageWidth}px`,
+      maxWidth: 'none',
+      maxHeight: 'none',
+      flexShrink: 0,
+      transform: rotationCss
+    };
+  }
+  return { transform: rotationCss };
 }
 
 /**
@@ -32,6 +63,8 @@ export function ImageStage({
   pane,
   adjustLock,
   lastInteractionTick,
+  stageWidth,
+  stageHeight,
   onToggleAdjustLock,
   onTogglePlay,
   onPrev,
@@ -140,7 +173,12 @@ export function ImageStage({
   const activeUrl = getMediaUrl(currentItem.mediaKey);
   const isMissing = !activeUrl;
   const isError = errorItemId === currentItem.id || isMissing;
-  const activeCssTransform = toCssTransform(currentItem.transform);
+  const activePanScaleCss = toCssPanScaleTransform(currentItem.transform);
+  const activeImgStyle = buildRotatedMediaElementStyle(
+    currentItem.transform.rotation,
+    stageWidth,
+    stageHeight
+  );
   const resolvedPrevItem = prevItem
     ? (pane.items.find((item) => item.id === prevItem.id) ?? prevItem)
     : null;
@@ -148,19 +186,24 @@ export function ImageStage({
   const isFading =
     pane.transition === 'fade' && Boolean(resolvedPrevItem) && Boolean(prevUrl);
 
-  const activeImgStyle: React.CSSProperties | undefined = isFading
+  const activeLayerStyle: React.CSSProperties = isFading
     ? {
-        ...(activeCssTransform !== 'none' ? { transform: activeCssTransform } : {}),
+        zIndex: 2,
         opacity: isFadingIn ? 1 : 0,
         transition: `opacity ${pane.fadeDurationMs}ms ease`
       }
-    : activeCssTransform !== 'none'
-      ? { transform: activeCssTransform }
-      : undefined;
+    : { zIndex: 2 };
 
-  const prevCssTransform = resolvedPrevItem
-    ? toCssTransform(resolvedPrevItem.transform)
+  const prevPanScaleCss = resolvedPrevItem
+    ? toCssPanScaleTransform(resolvedPrevItem.transform)
     : 'none';
+  const prevImgStyle = resolvedPrevItem
+    ? buildRotatedMediaElementStyle(
+        resolvedPrevItem.transform.rotation,
+        stageWidth,
+        stageHeight
+      )
+    : undefined;
   const timerCycleKey = `${currentItem.id}-${lastInteractionTick}-${pane.intervalSec}-${
     shouldTick ? 'run' : 'stop'
   }`;
@@ -173,24 +216,32 @@ export function ImageStage({
 
       {/* 旧画像レイヤー（フェードアウト側の背景として保持） */}
       {resolvedPrevItem && prevUrl && (
-        <div className="media-layer" style={{ zIndex: 1 }}>
-          <img
-            key={resolvedPrevItem.id}
-            src={prevUrl}
-            alt={resolvedPrevItem.fileName}
-            className="media-element"
-            draggable={false}
-            style={{
-              ...(prevCssTransform !== 'none' ? { transform: prevCssTransform } : {}),
-              opacity: isFadingIn ? 0 : 1,
-              transition: `opacity ${pane.fadeDurationMs}ms ease`
-            }}
-          />
+        <div
+          className="media-layer"
+          style={{
+            zIndex: 1,
+            opacity: isFadingIn ? 0 : 1,
+            transition: `opacity ${pane.fadeDurationMs}ms ease`
+          }}
+        >
+          <div
+            className="media-transform-layer"
+            style={prevPanScaleCss !== 'none' ? { transform: prevPanScaleCss } : undefined}
+          >
+            <img
+              key={resolvedPrevItem.id}
+              src={prevUrl}
+              alt={resolvedPrevItem.fileName}
+              className="media-element"
+              draggable={false}
+              style={prevImgStyle}
+            />
+          </div>
         </div>
       )}
 
       {/* 現在の画像レイヤー */}
-      <div className="media-layer" style={{ zIndex: 2 }}>
+      <div className="media-layer" style={activeLayerStyle}>
         {isError ? (
           <div className="empty-state">
             <div className="empty-state-icon">
@@ -208,20 +259,25 @@ export function ImageStage({
             </div>
           </div>
         ) : (
-          <img
-            ref={activeImgRef}
-            key={currentItem.id}
-            src={activeUrl}
-            alt={currentItem.fileName}
-            className="media-element"
-            draggable={false}
-            onLoad={() => setActiveLoaded(true)}
-            onError={() => {
-              setActiveLoaded(true);
-              setErrorItemId(currentItem.id);
-            }}
-            style={activeImgStyle}
-          />
+          <div
+            className="media-transform-layer"
+            style={activePanScaleCss !== 'none' ? { transform: activePanScaleCss } : undefined}
+          >
+            <img
+              ref={activeImgRef}
+              key={currentItem.id}
+              src={activeUrl}
+              alt={currentItem.fileName}
+              className="media-element"
+              draggable={false}
+              onLoad={() => setActiveLoaded(true)}
+              onError={() => {
+                setActiveLoaded(true);
+                setErrorItemId(currentItem.id);
+              }}
+              style={activeImgStyle}
+            />
+          </div>
         )}
       </div>
 

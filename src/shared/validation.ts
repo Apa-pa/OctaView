@@ -21,7 +21,7 @@ import {
   generateId
 } from './layout';
 import { normalizeOverlayWipe } from './overlay';
-import { DEFAULT_TRANSFORM, clampNumber, clampTransform } from './transform';
+import { DEFAULT_TRANSFORM, clampNumber, clampTransform, normalizeRotation } from './transform';
 import type {
   CustomLayoutTemplateRecord,
   LayoutNode,
@@ -161,7 +161,8 @@ function normalizeMediaItem(raw: unknown): MediaItem | null {
   const transform = clampTransform({
     scale: typeof rawTransform.scale === 'number' ? rawTransform.scale : DEFAULT_TRANSFORM.scale,
     panX: typeof rawTransform.panX === 'number' ? rawTransform.panX : DEFAULT_TRANSFORM.panX,
-    panY: typeof rawTransform.panY === 'number' ? rawTransform.panY : DEFAULT_TRANSFORM.panY
+    panY: typeof rawTransform.panY === 'number' ? rawTransform.panY : DEFAULT_TRANSFORM.panY,
+    rotation: normalizeRotation(rawTransform.rotation)
   });
 
   const item: MediaItem = {

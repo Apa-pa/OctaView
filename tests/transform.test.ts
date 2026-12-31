@@ -3,7 +3,12 @@ import {
   DEFAULT_TRANSFORM,
   clampTransform,
   computeVisibleMediaCropRect,
+  normalizeRotation,
   panByDelta,
+  resetTransformForDoubleClick,
+  rotateTransform,
+  toCssPanScaleTransform,
+  toCssRotationTransform,
   toCssTransform,
   zoomAtPoint
 } from '../src/shared/transform';
@@ -52,5 +57,61 @@ describe('transform', () => {
       panY: 0
     });
     expect(rect).toEqual({ x: 250, y: 125, width: 500, height: 250 });
+  });
+
+  it('normalizeRotation は 0/90/180/270・負数・360・不正値を正しく正規化する', () => {
+    expect(normalizeRotation(0)).toBe(0);
+    expect(normalizeRotation(90)).toBe(90);
+    expect(normalizeRotation(180)).toBe(180);
+    expect(normalizeRotation(270)).toBe(270);
+    expect(normalizeRotation(-90)).toBe(270);
+    expect(normalizeRotation(360)).toBe(0);
+    expect(normalizeRotation(undefined)).toBe(0);
+    expect(normalizeRotation('invalid')).toBe(0);
+  });
+
+  it('rotateTransform / resetTransformForDoubleClick / CSS変換が正しく動作する', () => {
+    const zoomed = { scale: 2, panX: 0.3, panY: -0.2, rotation: 0 as const };
+    const r90 = rotateTransform(zoomed, 90);
+    expect(r90).toEqual({ scale: 2, panX: 0, panY: 0, rotation: 90 });
+    expect(rotateTransform(DEFAULT_TRANSFORM, -90).rotation).toBe(270);
+
+    expect(toCssPanScaleTransform({ scale: 1, panX: 0, panY: 0, rotation: 90 })).toBe('none');
+    expect(toCssRotationTransform({ scale: 1, panX: 0, panY: 0, rotation: 90 })).toBe('rotate(90deg)');
+    expect(toCssTransform({ scale: 1.5, panX: 0.2, panY: -0.1, rotation: 270 })).toBe(
+      'translate(20%, -10%) scale(1.5) rotate(270deg)'
+    );
+
+    const adjusted = resetTransformForDoubleClick({
+      scale: 2,
+      panX: 0.1,
+      panY: -0.1,
+      rotation: 90
+    });
+    expect(adjusted).toEqual({ scale: 1, panX: 0, panY: 0, rotation: 90 });
+    expect(resetTransformForDoubleClick(adjusted)).toEqual({
+      scale: 1,
+      panX: 0,
+      panY: 0,
+      rotation: 0
+    });
+  });
+
+  it('computeVisibleMediaCropRect は 90°/270° 回転時に縦横入れ替わった解像度で切り抜く', () => {
+    const full = computeVisibleMediaCropRect(1920, 1080, 540, 960, {
+      scale: 1,
+      panX: 0,
+      panY: 0,
+      rotation: 90
+    });
+    expect(full).toEqual({ x: 0, y: 0, width: 1080, height: 1920 });
+
+    const zoomed2x = computeVisibleMediaCropRect(1920, 1080, 540, 960, {
+      scale: 2,
+      panX: 0,
+      panY: 0,
+      rotation: 270
+    });
+    expect(zoomed2x).toEqual({ x: 270, y: 480, width: 540, height: 960 });
   });
 });

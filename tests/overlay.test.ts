@@ -5,9 +5,13 @@ import {
   addOverlayWipe,
   bringOverlayToFront,
   computeOverlayBoxPx,
+  computeOverlayImageLayout,
+  computeOverlayPanBounds,
   computeSizePatchForShapeChange,
   normalizeOverlayWipe,
+  panOverlayByDelta,
   removeOverlayWipe,
+  rotateOverlayTransform,
   setAllOverlaysLocked,
   setAllOverlaysVisible,
   updateOverlayWipe
@@ -127,5 +131,59 @@ describe('オーバーレイワイプロジック (Web版 overlay.ts)', () => {
     expect(normalized?.shape).toBe('circle');
     expect(normalized?.locked).toBe(false);
     expect(normalized?.visible).toBe(true);
+    expect(normalized?.transform.rotation).toBe(0);
+
+    const rotated = normalizeOverlayWipe({
+      mediaKey: 'k-rot',
+      fileName: 'photo.avif',
+      transform: { scale: 1.5, panX: 0.2, panY: -0.1, rotation: 270 }
+    });
+    expect(rotated?.transform.rotation).toBe(270);
+  });
+
+  it('computeOverlayImageLayout は横長/縦長画像を見切れず全体カバーする寸法と回転後サイズを返す', () => {
+    const landscape = computeOverlayImageLayout(1920, 1080, 300, 300, 0);
+    expect(landscape).not.toBeNull();
+    expect(landscape!.imgHeight).toBeCloseTo(300, 2);
+    expect(landscape!.imgWidth).toBeCloseTo(533.333, 2);
+    expect(landscape!.contentRatioX).toBeGreaterThan(1);
+
+    const portrait = computeOverlayImageLayout(1080, 2400, 300, 300, 0);
+    expect(portrait).not.toBeNull();
+    expect(portrait!.imgWidth).toBeCloseTo(300, 2);
+    expect(portrait!.imgHeight).toBeCloseTo(666.667, 2);
+    expect(portrait!.contentRatioY).toBeGreaterThan(1);
+
+    const rotated = computeOverlayImageLayout(1920, 1080, 400, 200, 90);
+    expect(rotated).not.toBeNull();
+    expect(rotated!.imgWidth).toBeCloseTo(1920 * (400 / 1080), 2);
+    expect(rotated!.imgHeight).toBeCloseTo(400, 2);
+  });
+
+  it('細長い画像でも動的パン上限と updateOverlayWipe により端まで移動でき、回転後も保持される', () => {
+    const layout = computeOverlayImageLayout(1000, 3000, 300, 300, 0)!;
+    const bounds = computeOverlayPanBounds(1, layout.contentRatioX, layout.contentRatioY);
+    expect(bounds.maxPanY).toBeGreaterThan(1.4);
+
+    const panned = panOverlayByDelta(
+      { scale: 1, panX: 0, panY: 0, rotation: 0 },
+      0,
+      360,
+      300,
+      300,
+      bounds
+    );
+    expect(panned.panY).toBeCloseTo(1.2, 4);
+
+    const base = createInitialWorkspace();
+    const added = addOverlayWipe(base, { mediaKey: 'k-tall', fileName: 'tall.png' });
+    const overlayId = added.state.overlays[0].id;
+    const updated = updateOverlayWipe(added.state, overlayId, { transform: panned });
+    expect(updated.overlays[0].transform.panY).toBeCloseTo(1.2, 4);
+
+    const rotated = rotateOverlayTransform(updated.overlays[0].transform, 90);
+    expect(rotated.rotation).toBe(90);
+    expect(rotated.panX).toBe(0);
+    expect(rotated.panY).toBe(0);
   });
 });

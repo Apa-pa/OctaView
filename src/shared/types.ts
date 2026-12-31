@@ -46,6 +46,9 @@ export interface OverlayWipe {
   visible: boolean;
 }
 
+/** メディアの回転角度（時計回り・90度単位） */
+export type MediaRotation = 0 | 90 | 180 | 270;
+
 /** メディア個別の拡大率と表示位置（コンテナ中心からの比率） */
 export interface MediaTransform {
   /** 拡大倍率（1.0 = 等倍フィット） */
@@ -54,6 +57,8 @@ export interface MediaTransform {
   panX: number;
   /** 縦方向オフセット（コンテナ高さに対する比率。0 が中央） */
   panY: number;
+  /** 回転角度（時計回り・未指定は 0 度） */
+  rotation?: MediaRotation;
 }
 
 /** 動画アイテム個別のA-Bループ区間（秒単位） */

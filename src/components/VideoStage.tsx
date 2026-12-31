@@ -26,9 +26,12 @@ import { getMediaUrl } from '../services/mediaRegistry';
 import {
   clampNumber,
   computeVisibleMediaCropRect,
-  toCssTransform
+  isQuarterTurnRotation,
+  normalizeRotation,
+  toCssPanScaleTransform,
+  toCssRotationTransform
 } from '../shared/transform';
-import type { MediaItem, PaneState, VideoLoopRange } from '../shared/types';
+import type { MediaItem, MediaRotation, PaneState, VideoLoopRange } from '../shared/types';
 import {
   resolveActiveLoopBounds,
   setLoopPointA,
@@ -39,6 +42,8 @@ interface VideoStageProps {
   pane: PaneState;
   isActive: boolean;
   shortcutsEnabled: boolean;
+  stageWidth: number;
+  stageHeight: number;
   onTogglePlay: () => void;
   onPause: () => void;
   onToggleMute: () => void;
@@ -48,6 +53,31 @@ interface VideoStageProps {
   onEndedItem: () => void;
   onUpdateItemLoopRange: (itemId: string, loopRange: VideoLoopRange | undefined) => void;
   onNotify: (text: string, kind?: 'info' | 'success' | 'error') => void;
+}
+
+/**
+ * 回転角度に応じて要素の向きとサイズ（90°/270°時は幅・高さを入替）を組み立てる
+ */
+function buildRotatedMediaElementStyle(
+  rotation: MediaRotation | undefined,
+  stageWidth: number,
+  stageHeight: number
+): React.CSSProperties | undefined {
+  const rotationCss = toCssRotationTransform({ scale: 1, panX: 0, panY: 0, rotation });
+  if (rotationCss === 'none') {
+    return undefined;
+  }
+  if (isQuarterTurnRotation(rotation) && stageWidth > 0 && stageHeight > 0) {
+    return {
+      width: `${stageHeight}px`,
+      height: `${stageWidth}px`,
+      maxWidth: 'none',
+      maxHeight: 'none',
+      flexShrink: 0,
+      transform: rotationCss
+    };
+  }
+  return { transform: rotationCss };
 }
 
 /** requestVideoFrameCallback 用の最小型定義 */
@@ -120,6 +150,8 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     pane,
     isActive,
     shortcutsEnabled,
+    stageWidth,
+    stageHeight,
     onTogglePlay,
     onPause,
     onToggleMute,
@@ -403,17 +435,35 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
 
       // 元動画の1:1ピクセルを切り出すため補間は無効化する
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(
-        video,
-        crop.x,
-        crop.y,
-        crop.width,
-        crop.height,
-        0,
-        0,
-        crop.width,
-        crop.height
-      );
+      const rotation = normalizeRotation(currentItem.transform.rotation);
+      if (rotation === 0) {
+        ctx.drawImage(
+          video,
+          crop.x,
+          crop.y,
+          crop.width,
+          crop.height,
+          0,
+          0,
+          crop.width,
+          crop.height
+        );
+      } else {
+        ctx.save();
+        ctx.translate(-crop.x, -crop.y);
+        if (rotation === 90) {
+          ctx.translate(video.videoHeight, 0);
+          ctx.rotate(Math.PI / 2);
+        } else if (rotation === 180) {
+          ctx.translate(video.videoWidth, video.videoHeight);
+          ctx.rotate(Math.PI);
+        } else if (rotation === 270) {
+          ctx.translate(0, video.videoWidth);
+          ctx.rotate(-Math.PI / 2);
+        }
+        ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight);
+        ctx.restore();
+      }
 
       const blob = await new Promise<Blob | null>((resolve) => {
         canvas.toBlob((result) => resolve(result), 'image/png');
@@ -579,7 +629,12 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
   const videoUrl = getMediaUrl(currentItem.mediaKey);
   const isMissing = !videoUrl;
   const isError = errorItemId === currentItem.id || isMissing;
-  const cssTransform = toCssTransform(currentItem.transform);
+  const panScaleCss = toCssPanScaleTransform(currentItem.transform);
+  const videoRotationStyle = buildRotatedMediaElementStyle(
+    currentItem.transform.rotation,
+    stageWidth,
+    stageHeight
+  );
 
   const handleEnded = () => {
     const video = videoRef.current;
@@ -631,54 +686,59 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
             </div>
           </div>
         ) : (
-          <video
-            ref={videoRef}
-            key={currentItem.id}
-            src={videoUrl}
-            className="media-element"
-            playsInline
-            preload="metadata"
-            muted={pane.muted}
-            onLoadStart={() => setIsLoading(true)}
-            onWaiting={() => setIsLoading(true)}
-            onLoadedData={() => setIsLoading(false)}
-            onCanPlay={() => setIsLoading(false)}
-            onPlaying={() => setIsLoading(false)}
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget;
-              const nextDuration = Number.isFinite(v.duration) ? v.duration : 0;
-              setDuration(nextDuration);
-              v.muted = pane.muted;
-              v.volume = pane.volume;
-              v.playbackRate = pane.playbackRate;
-              const initialBounds = resolveActiveLoopBounds(
-                currentItem.loopRange,
-                nextDuration
-              );
-              if (initialBounds && initialBounds.startSec > 0) {
-                v.currentTime = initialBounds.startSec;
-                setCurrentTime(initialBounds.startSec);
-              }
-              if (pane.isPlaying) {
-                void v.play().catch(() => {});
-              }
-            }}
-            onTimeUpdate={(e) => {
-              const v = e.currentTarget;
-              if (activeLoopBounds && pane.isPlaying && v.currentTime >= activeLoopBounds.endSec) {
-                v.currentTime = activeLoopBounds.startSec;
-                setCurrentTime(activeLoopBounds.startSec);
-                return;
-              }
-              setCurrentTime(v.currentTime);
-            }}
-            onEnded={handleEnded}
-            onError={() => {
-              setIsLoading(false);
-              setErrorItemId(currentItem.id);
-            }}
-            style={cssTransform !== 'none' ? { transform: cssTransform } : undefined}
-          />
+          <div
+            className="media-transform-layer"
+            style={panScaleCss !== 'none' ? { transform: panScaleCss } : undefined}
+          >
+            <video
+              ref={videoRef}
+              key={currentItem.id}
+              src={videoUrl}
+              className="media-element"
+              playsInline
+              preload="metadata"
+              muted={pane.muted}
+              onLoadStart={() => setIsLoading(true)}
+              onWaiting={() => setIsLoading(true)}
+              onLoadedData={() => setIsLoading(false)}
+              onCanPlay={() => setIsLoading(false)}
+              onPlaying={() => setIsLoading(false)}
+              onLoadedMetadata={(e) => {
+                const v = e.currentTarget;
+                const nextDuration = Number.isFinite(v.duration) ? v.duration : 0;
+                setDuration(nextDuration);
+                v.muted = pane.muted;
+                v.volume = pane.volume;
+                v.playbackRate = pane.playbackRate;
+                const initialBounds = resolveActiveLoopBounds(
+                  currentItem.loopRange,
+                  nextDuration
+                );
+                if (initialBounds && initialBounds.startSec > 0) {
+                  v.currentTime = initialBounds.startSec;
+                  setCurrentTime(initialBounds.startSec);
+                }
+                if (pane.isPlaying) {
+                  void v.play().catch(() => {});
+                }
+              }}
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                if (activeLoopBounds && pane.isPlaying && v.currentTime >= activeLoopBounds.endSec) {
+                  v.currentTime = activeLoopBounds.startSec;
+                  setCurrentTime(activeLoopBounds.startSec);
+                  return;
+                }
+                setCurrentTime(v.currentTime);
+              }}
+              onEnded={handleEnded}
+              onError={() => {
+                setIsLoading(false);
+                setErrorItemId(currentItem.id);
+              }}
+              style={videoRotationStyle}
+            />
+          </div>
         )}
 
         {isLoading && !isError && (

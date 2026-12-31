@@ -4,6 +4,7 @@ import {
   ImagePlus,
   Lock,
   Move,
+  RotateCw,
   Square,
   X
 } from 'lucide-react';
@@ -18,14 +19,20 @@ import {
   clampOverlayPosition,
   clampOverlaySize,
   computeOverlayBoxPx,
+  computeOverlayImageLayout,
+  computeOverlayPanBounds,
   computeSizePatchForShapeChange,
+  panOverlayByDelta,
+  rotateOverlayTransform,
+  zoomOverlayAtPoint,
   type OverlayWipePatch
 } from '../shared/overlay';
 import {
-  DEFAULT_TRANSFORM,
-  panByDelta,
-  toCssTransform,
-  zoomAtPoint
+  isQuarterTurnRotation,
+  normalizeRotation,
+  resetTransformForDoubleClick,
+  toCssPanScaleTransform,
+  toCssRotationTransform
 } from '../shared/transform';
 import type { MediaTransform, OverlayShape, OverlayWipe } from '../shared/types';
 
@@ -83,6 +90,7 @@ export function OverlayWipeItem({
   onReplaceImageByDataTransfer
 }: OverlayWipeItemProps) {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<
     | {
         mode: 'move';
@@ -117,11 +125,18 @@ export function OverlayWipeItem({
   const [isInteracting, setIsInteracting] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [hasLoadError, setHasLoadError] = useState(false);
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
 
   const mediaUrl = getMediaUrl(overlay.mediaKey);
 
   useEffect(() => {
     setHasLoadError(false);
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+    } else {
+      setNaturalSize(null);
+    }
   }, [overlay.mediaKey]);
 
   useEffect(() => {
@@ -135,6 +150,40 @@ export function OverlayWipeItem({
 
   const box = computeOverlayBoxPx(overlay, stageWidth, stageHeight);
   const toolbarBelow = box.top < 52;
+  const currentRotation = normalizeRotation(overlay.transform.rotation);
+  const imageLayout = naturalSize
+    ? computeOverlayImageLayout(
+        naturalSize.width,
+        naturalSize.height,
+        box.width,
+        box.height,
+        currentRotation
+      )
+    : null;
+  const getPanBounds = (scale: number) =>
+    imageLayout
+      ? computeOverlayPanBounds(scale, imageLayout.contentRatioX, imageLayout.contentRatioY)
+      : undefined;
+  const panScaleCss = toCssPanScaleTransform(overlay.transform);
+  const rotationCss = toCssRotationTransform(overlay.transform);
+  const imgStyle: React.CSSProperties | undefined = imageLayout
+    ? {
+        width: `${imageLayout.imgWidth}px`,
+        height: `${imageLayout.imgHeight}px`,
+        ...(rotationCss !== 'none' ? { transform: rotationCss } : {})
+      }
+    : isQuarterTurnRotation(currentRotation)
+      ? {
+          width: `${box.height}px`,
+          height: `${box.width}px`,
+          maxWidth: 'none',
+          maxHeight: 'none',
+          flexShrink: 0,
+          transform: rotationCss
+        }
+      : rotationCss !== 'none'
+        ? { transform: rotationCss }
+        : undefined;
 
   const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (overlay.locked || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -186,7 +235,14 @@ export function OverlayWipeItem({
       if (dx === 0 && dy === 0) return;
       drag.lastX = e.clientX;
       drag.lastY = e.clientY;
-      const nextTransform = panByDelta(drag.latestTransform, dx, dy, box.width, box.height);
+      const nextTransform = panOverlayByDelta(
+        drag.latestTransform,
+        dx,
+        dy,
+        box.width,
+        box.height,
+        getPanBounds(drag.latestTransform.scale)
+      );
       drag.latestTransform = nextTransform;
       onUpdate(overlay.id, { transform: nextTransform });
     }
@@ -300,11 +356,13 @@ export function OverlayWipeItem({
     const cursorNormX = (e.clientX - rect.left) / rect.width;
     const cursorNormY = (e.clientY - rect.top) / rect.height;
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    const nextTransform = zoomAtPoint(
+    const nextScale = overlay.transform.scale * factor;
+    const nextTransform = zoomOverlayAtPoint(
       overlay.transform,
-      overlay.transform.scale * factor,
+      nextScale,
       cursorNormX,
-      cursorNormY
+      cursorNormY,
+      getPanBounds(nextScale)
     );
     onUpdate(overlay.id, { transform: nextTransform });
   };
@@ -312,7 +370,7 @@ export function OverlayWipeItem({
   const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (overlay.locked) return;
     e.stopPropagation();
-    onUpdate(overlay.id, { transform: DEFAULT_TRANSFORM });
+    onUpdate(overlay.id, { transform: resetTransformForDoubleClick(overlay.transform) });
   };
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -380,14 +438,26 @@ export function OverlayWipeItem({
             <span>読込不可</span>
           </div>
         ) : (
-          <img
-            src={mediaUrl}
-            alt={overlay.fileName}
-            className="overlay-wipe-image"
-            draggable={false}
-            style={{ transform: toCssTransform(overlay.transform) }}
-            onError={() => setHasLoadError(true)}
-          />
+          <div
+            className="overlay-wipe-content"
+            style={panScaleCss !== 'none' ? { transform: panScaleCss } : undefined}
+          >
+            <img
+              ref={imgRef}
+              src={mediaUrl}
+              alt={overlay.fileName}
+              className={`overlay-wipe-image ${imageLayout ? 'has-natural-size' : ''}`}
+              draggable={false}
+              style={imgStyle}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                  setNaturalSize({ width: img.naturalWidth, height: img.naturalHeight });
+                }
+              }}
+              onError={() => setHasLoadError(true)}
+            />
+          </div>
         )}
 
         {adjustMode && !overlay.locked && (
@@ -455,6 +525,23 @@ export function OverlayWipeItem({
               onClick={() => setAdjustMode((v) => !v)}
             >
               <Move size={12} />
+            </button>
+
+            <button
+              type="button"
+              className={`overlay-tool-btn ${currentRotation !== 0 ? 'active' : ''}`}
+              title={
+                currentRotation !== 0
+                  ? `90度回転（現在 ${currentRotation}°）`
+                  : '90度回転'
+              }
+              onClick={() =>
+                onUpdate(overlay.id, {
+                  transform: rotateOverlayTransform(overlay.transform, 90)
+                })
+              }
+            >
+              <RotateCw size={12} />
             </button>
 
             <input

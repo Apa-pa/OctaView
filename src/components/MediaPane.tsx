@@ -9,6 +9,7 @@ import {
   PictureInPicture2,
   Plus,
   RotateCcw,
+  RotateCw,
   Rows2,
   X
 } from 'lucide-react';
@@ -18,11 +19,16 @@ import { MAX_OVERLAYS } from '../shared/constants';
 import type { SlideshowSettingsPatch } from '../shared/layout';
 import {
   DEFAULT_TRANSFORM,
+  clampTransform,
+  normalizeRotation,
   panByDelta,
+  resetTransformForDoubleClick,
+  rotateTransform,
   zoomAtPoint
 } from '../shared/transform';
 import type {
   MediaKind,
+  MediaRotation,
   MediaTransform,
   PaneState,
   PickedMediaFile,
@@ -136,9 +142,27 @@ export function MediaPane({
   const [showHud, setShowHud] = useState(false);
   const [touchControlsOpen, setTouchControlsOpen] = useState(false);
   const [lastInteractionTick, setLastInteractionTick] = useState(0);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
 
   const currentItem = pane.items[pane.currentIndex];
   const isEmpty = pane.items.length === 0;
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      setStageSize({
+        width: el.clientWidth,
+        height: el.clientHeight
+      });
+    };
+
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (pane.kind !== 'image') {
@@ -379,9 +403,13 @@ export function MediaPane({
         now - prevTap.time < 300 &&
         Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) < 36
       ) {
-        // ダブルタップでズーム・位置リセット
+        // ダブルタップでズーム・位置リセット（等倍中央かつ回転中なら回転もリセット）
         lastTapRef.current = null;
-        onUpdateItemTransform(pane.id, currentItem.id, DEFAULT_TRANSFORM);
+        onUpdateItemTransform(
+          pane.id,
+          currentItem.id,
+          resetTransformForDoubleClick(currentItem.transform)
+        );
         triggerHud();
       } else {
         // シングルタップで操作バーの表示／非表示を切替
@@ -395,7 +423,37 @@ export function MediaPane({
 
   const handleDoubleClick = () => {
     if (!currentItem) return;
-    onUpdateItemTransform(pane.id, currentItem.id, DEFAULT_TRANSFORM);
+    onUpdateItemTransform(
+      pane.id,
+      currentItem.id,
+      resetTransformForDoubleClick(currentItem.transform)
+    );
+    triggerHud();
+  };
+
+  const handleRotateCurrent = (deltaDeg: 90 | -90) => {
+    if (!currentItem) return;
+    onUpdateItemTransform(
+      pane.id,
+      currentItem.id,
+      rotateTransform(currentItem.transform, deltaDeg)
+    );
+    triggerHud();
+  };
+
+  const handleSetItemRotation = (itemId: string, rotation: MediaRotation) => {
+    const targetItem = pane.items.find((item) => item.id === itemId);
+    if (!targetItem) return;
+    onUpdateItemTransform(
+      pane.id,
+      itemId,
+      clampTransform({
+        scale: targetItem.transform.scale,
+        panX: 0,
+        panY: 0,
+        rotation
+      })
+    );
     triggerHud();
   };
 
@@ -424,11 +482,13 @@ export function MediaPane({
     onAddPickedFiles(pane.id, files);
   };
 
+  const currentRotation = currentItem ? normalizeRotation(currentItem.transform.rotation) : 0;
   const hasCustomTransform = Boolean(
     currentItem &&
       (currentItem.transform.scale !== 1 ||
         currentItem.transform.panX !== 0 ||
-        currentItem.transform.panY !== 0)
+        currentItem.transform.panY !== 0 ||
+        currentRotation !== 0)
   );
 
   const zoomPercent = currentItem ? Math.round(currentItem.transform.scale * 100) : 100;
@@ -620,23 +680,37 @@ export function MediaPane({
 
         <div className="pane-header-group">
           {currentItem && (
-            <span
-              className="zoom-chip"
-              title="ピンチ/ホイールで拡大縮小、ドラッグで移動、ダブルタップ/クリックでリセット"
-            >
-              {zoomPercent}%
-              {hasCustomTransform && (
-                <button
-                  type="button"
-                  className="btn-icon"
-                  style={{ width: 20, height: 20 }}
-                  title="ズーム・位置をリセット"
-                  onClick={() => onUpdateItemTransform(pane.id, currentItem.id, DEFAULT_TRANSFORM)}
-                >
-                  <RotateCcw size={11} />
-                </button>
-              )}
-            </span>
+            <>
+              <button
+                type="button"
+                className={`btn-icon ${currentRotation !== 0 ? 'active' : ''}`}
+                title={
+                  currentRotation !== 0
+                    ? `90度回転 (R / Shift+Rで逆回転) - 現在 ${currentRotation}°`
+                    : '90度回転 (R / Shift+Rで逆回転)'
+                }
+                onClick={() => handleRotateCurrent(90)}
+              >
+                <RotateCw size={14} />
+              </button>
+              <span
+                className="zoom-chip"
+                title="ピンチ/ホイールで拡大縮小、ドラッグで移動、ダブルタップ/クリックでリセット（Rで90°回転）"
+              >
+                {currentRotation !== 0 ? `${zoomPercent}% · ${currentRotation}°` : `${zoomPercent}%`}
+                {hasCustomTransform && (
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: 20, height: 20 }}
+                    title="ズーム・位置・回転をリセット"
+                    onClick={() => onUpdateItemTransform(pane.id, currentItem.id, DEFAULT_TRANSFORM)}
+                  >
+                    <RotateCcw size={11} />
+                  </button>
+                )}
+              </span>
+            </>
           )}
 
           <button
@@ -717,6 +791,8 @@ export function MediaPane({
             pane={pane}
             adjustLock={adjustLock}
             lastInteractionTick={lastInteractionTick}
+            stageWidth={stageSize.width}
+            stageHeight={stageSize.height}
             onToggleAdjustLock={() => {
               setAdjustLock((v) => !v);
               keepTouchControlsVisible();
@@ -740,6 +816,8 @@ export function MediaPane({
             pane={pane}
             isActive={isActive}
             shortcutsEnabled={shortcutsEnabled}
+            stageWidth={stageSize.width}
+            stageHeight={stageSize.height}
             onTogglePlay={() => {
               onUpdatePane(pane.id, { isPlaying: !pane.isPlaying });
               keepTouchControlsVisible();
@@ -784,6 +862,7 @@ export function MediaPane({
               位置: X {panXPct >= 0 ? `+${panXPct}` : panXPct}% / Y{' '}
               {panYPct >= 0 ? `+${panYPct}` : panYPct}%
             </span>
+            {currentRotation !== 0 && <span>回転: {currentRotation}°</span>}
           </div>
         )}
       </div>
@@ -812,6 +891,7 @@ export function MediaPane({
           onResetItemTransform={(itemId) =>
             onUpdateItemTransform(pane.id, itemId, DEFAULT_TRANSFORM)
           }
+          onSetItemRotation={handleSetItemRotation}
           onUpdateItemLoopRange={(itemId, loopRange) =>
             onUpdateItemLoopRange(pane.id, itemId, loopRange)
           }

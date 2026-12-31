@@ -61,7 +61,7 @@ import {
   updateOverlayWipe,
   type OverlayWipePatch
 } from './shared/overlay';
-import { DEFAULT_TRANSFORM } from './shared/transform';
+import { DEFAULT_TRANSFORM, rotateTransform } from './shared/transform';
 import type {
   CustomLayoutTemplateRecord,
   LayoutTemplate,
@@ -288,6 +288,31 @@ export function App() {
         } else {
           setTheaterMode((v) => !v);
         }
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        const deltaDeg: 90 | -90 = e.shiftKey ? -90 : 90;
+        setWorkspace((prev) => {
+          const active = prev.panes[prev.activePaneId];
+          const currentItem = active?.items[active.currentIndex];
+          if (!active || !currentItem) return prev;
+          return {
+            ...prev,
+            panes: {
+              ...prev.panes,
+              [active.id]: {
+                ...active,
+                items: active.items.map((item) =>
+                  item.id === currentItem.id
+                    ? { ...item, transform: rotateTransform(item.transform, deltaDeg) }
+                    : item
+                )
+              }
+            }
+          };
+        });
         return;
       }
 

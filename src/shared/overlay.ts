@@ -5,11 +5,18 @@ import {
   MAX_OVERLAYS,
   MAX_OVERLAY_OPACITY,
   MAX_OVERLAY_SIZE,
+  MAX_SCALE,
   MIN_OVERLAY_OPACITY,
-  MIN_OVERLAY_SIZE
+  MIN_OVERLAY_SIZE,
+  MIN_SCALE
 } from './constants';
 import { generateId } from './layout';
-import { DEFAULT_TRANSFORM, clampNumber, clampTransform } from './transform';
+import {
+  DEFAULT_TRANSFORM,
+  clampNumber,
+  isQuarterTurnRotation,
+  normalizeRotation
+} from './transform';
 import type { MediaTransform, OverlayShape, OverlayWipe, WorkspaceState } from './types';
 
 /** ワイプ中心座標の最小・最大（画面外への完全消失を防ぐ） */
@@ -54,6 +61,166 @@ export interface OverlayBoxPx {
   top: number;
   width: number;
   height: number;
+}
+
+/** ワイプ枠内に隙間なくカバー表示する実アスペクト比画像サイズ */
+export interface OverlayImageLayout {
+  imgWidth: number;
+  imgHeight: number;
+  contentRatioX: number;
+  contentRatioY: number;
+}
+
+/** ワイプ内部画像のパン許容上限（枠サイズ比率） */
+export interface OverlayPanBounds {
+  maxPanX: number;
+  maxPanY: number;
+}
+
+/**
+ * ワイプ枠と元画像サイズ・回転角度から、見切れずにカバー表示できる全体画像サイズを算出する
+ */
+export function computeOverlayImageLayout(
+  naturalWidth: number,
+  naturalHeight: number,
+  boxWidth: number,
+  boxHeight: number,
+  rotation?: unknown
+): OverlayImageLayout | null {
+  if (
+    !Number.isFinite(naturalWidth) ||
+    !Number.isFinite(naturalHeight) ||
+    !Number.isFinite(boxWidth) ||
+    !Number.isFinite(boxHeight) ||
+    naturalWidth <= 0 ||
+    naturalHeight <= 0 ||
+    boxWidth <= 0 ||
+    boxHeight <= 0
+  ) {
+    return null;
+  }
+
+  const quarter = isQuarterTurnRotation(rotation);
+  const effW = quarter ? naturalHeight : naturalWidth;
+  const effH = quarter ? naturalWidth : naturalHeight;
+  const coverScale = Math.max(boxWidth / effW, boxHeight / effH);
+
+  return {
+    imgWidth: naturalWidth * coverScale,
+    imgHeight: naturalHeight * coverScale,
+    contentRatioX: (effW * coverScale) / boxWidth,
+    contentRatioY: (effH * coverScale) / boxHeight
+  };
+}
+
+/**
+ * 拡大率と画像カバー比率から、画像の端まで移動できるパン許容範囲を算出する
+ */
+export function computeOverlayPanBounds(
+  scale: number,
+  contentRatioX: number,
+  contentRatioY: number
+): OverlayPanBounds {
+  const s = clampNumber(scale, MIN_SCALE, MAX_SCALE);
+  return {
+    maxPanX: Math.max(0, (Math.max(contentRatioX, 1) * s - 1) / 2) + 0.45,
+    maxPanY: Math.max(0, (Math.max(contentRatioY, 1) * s - 1) / 2) + 0.45
+  };
+}
+
+/**
+ * ワイプ用の transform を安全な範囲へクランプする
+ * bounds 未指定時（データ保存・正規化時）は細長い画像も端まで動かせる幅広な上限を許容する
+ */
+export function clampOverlayTransform(
+  transform: MediaTransform,
+  bounds?: OverlayPanBounds
+): MediaTransform {
+  const scale = clampNumber(transform.scale, MIN_SCALE, MAX_SCALE);
+  const maxPanX = bounds ? bounds.maxPanX : (scale - 1) / 2 + 5.0;
+  const maxPanY = bounds ? bounds.maxPanY : (scale - 1) / 2 + 5.0;
+  return {
+    scale: Math.round(scale * 1000) / 1000,
+    panX: Math.round(clampNumber(transform.panX, -maxPanX, maxPanX) * 10000) / 10000,
+    panY: Math.round(clampNumber(transform.panY, -maxPanY, maxPanY) * 10000) / 10000,
+    rotation: normalizeRotation(transform.rotation)
+  };
+}
+
+/**
+ * ワイプ内のドラッグ移動量をパンへ加算する（動的バウンド・回転保持対応）
+ */
+export function panOverlayByDelta(
+  current: MediaTransform,
+  deltaX: number,
+  deltaY: number,
+  boxWidth: number,
+  boxHeight: number,
+  bounds?: OverlayPanBounds
+): MediaTransform {
+  const safeW = Math.max(boxWidth, 1);
+  const safeH = Math.max(boxHeight, 1);
+  return clampOverlayTransform(
+    {
+      scale: current.scale,
+      panX: current.panX + deltaX / safeW,
+      panY: current.panY + deltaY / safeH,
+      rotation: normalizeRotation(current.rotation)
+    },
+    bounds
+  );
+}
+
+/**
+ * ワイプ内のカーソル位置固定点ズームを行う（動的バウンド・回転保持対応）
+ */
+export function zoomOverlayAtPoint(
+  current: MediaTransform,
+  nextScale: number,
+  cursorNormX: number,
+  cursorNormY: number,
+  bounds?: OverlayPanBounds
+): MediaTransform {
+  const clampedCurrentScale = clampNumber(current.scale, MIN_SCALE, MAX_SCALE);
+  const clampedNextScale = clampNumber(nextScale, MIN_SCALE, MAX_SCALE);
+  const rotation = normalizeRotation(current.rotation);
+
+  if (clampedNextScale === clampedCurrentScale) {
+    return clampOverlayTransform({ ...current, rotation }, bounds);
+  }
+
+  const cx = clampNumber(cursorNormX, 0, 1) - 0.5;
+  const cy = clampNumber(cursorNormY, 0, 1) - 0.5;
+  const ratio = clampedNextScale / clampedCurrentScale;
+
+  const nextPanX = cx - (cx - current.panX) * ratio;
+  const nextPanY = cy - (cy - current.panY) * ratio;
+
+  return clampOverlayTransform(
+    {
+      scale: clampedNextScale,
+      panX: nextPanX,
+      panY: nextPanY,
+      rotation
+    },
+    bounds
+  );
+}
+
+/**
+ * ワイプ内画像を90度回転させ、拡大率を維持したまま位置を中央へリセットする
+ */
+export function rotateOverlayTransform(
+  current: MediaTransform,
+  deltaDeg: 90 | -90
+): MediaTransform {
+  const nextRotation = normalizeRotation(normalizeRotation(current.rotation) + deltaDeg);
+  return clampOverlayTransform({
+    scale: current.scale,
+    panX: 0,
+    panY: 0,
+    rotation: nextRotation
+  });
 }
 
 /** 対応画像判定（循環import回避のためローカル定義） */
@@ -116,7 +283,7 @@ export function createOverlayWipe(input: CreateOverlayWipeInput): OverlayWipe {
     height: clampOverlaySize(
       typeof input.height === 'number' ? input.height : DEFAULT_OVERLAY_SIZE
     ),
-    transform: clampTransform(rawTransform),
+    transform: clampOverlayTransform(rawTransform),
     opacity: clampOverlayOpacity(
       typeof input.opacity === 'number' ? input.opacity : DEFAULT_OVERLAY_OPACITY
     ),
@@ -188,7 +355,7 @@ export function updateOverlayWipe(
       width: patch.width !== undefined ? clampOverlaySize(patch.width) : overlay.width,
       height: patch.height !== undefined ? clampOverlaySize(patch.height) : overlay.height,
       transform:
-        patch.transform !== undefined ? clampTransform(patch.transform) : overlay.transform,
+        patch.transform !== undefined ? clampOverlayTransform(patch.transform) : overlay.transform,
       opacity:
         patch.opacity !== undefined ? clampOverlayOpacity(patch.opacity) : overlay.opacity,
       locked: patch.locked !== undefined ? Boolean(patch.locked) : overlay.locked,
@@ -354,7 +521,8 @@ export function normalizeOverlayWipe(raw: unknown): OverlayWipe | null {
     transform: {
       scale: typeof rawTransform.scale === 'number' ? rawTransform.scale : DEFAULT_TRANSFORM.scale,
       panX: typeof rawTransform.panX === 'number' ? rawTransform.panX : DEFAULT_TRANSFORM.panX,
-      panY: typeof rawTransform.panY === 'number' ? rawTransform.panY : DEFAULT_TRANSFORM.panY
+      panY: typeof rawTransform.panY === 'number' ? rawTransform.panY : DEFAULT_TRANSFORM.panY,
+      rotation: normalizeRotation(rawTransform.rotation)
     },
     opacity: typeof obj.opacity === 'number' ? obj.opacity : DEFAULT_OVERLAY_OPACITY,
     locked: obj.locked === true,

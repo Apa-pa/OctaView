@@ -13,8 +13,8 @@ import {
   MIN_INTERVAL_SEC
 } from '../shared/constants';
 import type { SlideshowSettingsPatch } from '../shared/layout';
-import { clampNumber } from '../shared/transform';
-import type { PaneState, VideoLoopRange } from '../shared/types';
+import { clampNumber, normalizeRotation } from '../shared/transform';
+import type { MediaRotation, PaneState, VideoLoopRange } from '../shared/types';
 import { MIN_LOOP_SPAN_SEC, roundTimeSec } from '../shared/videoLoop';
 
 interface PaneDrawerProps {
@@ -25,6 +25,7 @@ interface PaneDrawerProps {
   onSelectIndex: (index: number) => void;
   onMoveItem: (index: number, direction: -1 | 1) => void;
   onResetItemTransform: (itemId: string) => void;
+  onSetItemRotation: (itemId: string, rotation: MediaRotation) => void;
   onUpdateItemLoopRange: (itemId: string, loopRange: VideoLoopRange | undefined) => void;
   onRemoveItem: (itemId: string) => void;
   onClearItems: () => void;
@@ -32,6 +33,7 @@ interface PaneDrawerProps {
 
 const INTERVAL_PRESETS = [2, 5, 10, 30];
 const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const ROTATION_PRESETS: MediaRotation[] = [0, 90, 180, 270];
 
 /**
  * 各窓の設定とプレイリストを管理するサイドドロワー
@@ -44,11 +46,13 @@ export function PaneDrawer({
   onSelectIndex,
   onMoveItem,
   onResetItemTransform,
+  onSetItemRotation,
   onUpdateItemLoopRange,
   onRemoveItem,
   onClearItems
 }: PaneDrawerProps) {
   const currentItem = pane.items[pane.currentIndex];
+  const currentRotation = currentItem ? normalizeRotation(currentItem.transform.rotation) : 0;
   const currentLoop = currentItem?.loopRange;
   const hasCurrentLoopPoints = Boolean(
     currentLoop && (currentLoop.startSec !== null || currentLoop.endSec !== null)
@@ -296,6 +300,24 @@ export function PaneDrawer({
           </div>
         )}
 
+        {currentItem && (
+          <div className="drawer-section">
+            <div className="drawer-section-title">表示の回転（このメディア個別）</div>
+            <div className="chip-row">
+              {ROTATION_PRESETS.map((deg) => (
+                <button
+                  key={deg}
+                  type="button"
+                  className={`chip-btn ${currentRotation === deg ? 'active' : ''}`}
+                  onClick={() => onSetItemRotation(currentItem.id, deg)}
+                >
+                  {deg}°
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="drawer-section" style={{ borderBottom: 'none' }}>
           <div className="field-row">
             <div className="drawer-section-title">
@@ -320,10 +342,12 @@ export function PaneDrawer({
           ) : (
             <div className="playlist-items">
               {pane.items.map((item, idx) => {
-                const isModified =
+                const itemRotation = normalizeRotation(item.transform.rotation);
+                const isZoomOrPanModified =
                   item.transform.scale !== 1 ||
                   item.transform.panX !== 0 ||
                   item.transform.panY !== 0;
+                const isModified = isZoomOrPanModified || itemRotation !== 0;
 
                 return (
                   <div
@@ -346,7 +370,13 @@ export function PaneDrawer({
                         </span>
                       )}
 
-                    {isModified && (
+                    {itemRotation !== 0 && (
+                      <span className="playlist-zoom-tag" title="このメディア個別の回転角度">
+                        {itemRotation}°
+                      </span>
+                    )}
+
+                    {isZoomOrPanModified && (
                       <span className="playlist-zoom-tag" title="このメディア個別の拡大率">
                         {Math.round(item.transform.scale * 100)}%
                       </span>
@@ -356,7 +386,7 @@ export function PaneDrawer({
                       <button
                         type="button"
                         className="btn-icon playlist-action-btn"
-                        title="このメディアのズーム・位置をリセット"
+                        title="このメディアのズーム・位置・回転をリセット"
                         onClick={() => onResetItemTransform(item.id)}
                       >
                         <RotateCcw size={12} />

@@ -172,4 +172,40 @@ describe('validation', () => {
     expect(overflow.overlays.map((o) => o.fileName)).toEqual(['a.png', 'b.jpg', 'c.webp']);
     expect(new Set(overflow.overlays.map((o) => o.id)).size).toBe(3);
   });
+
+  it('メディアアイテムの transform.rotation を保持・正規化し、未指定時は 0 になる', () => {
+    const ws = normalizeWorkspaceState({
+      layout: { type: 'leaf', paneId: 'p1' },
+      panes: {
+        p1: {
+          kind: 'image',
+          items: [
+            {
+              id: 'i1',
+              mediaKey: 'k1',
+              fileName: 'a.png',
+              transform: { scale: 1.5, panX: 0, panY: 0, rotation: 90 }
+            },
+            {
+              id: 'i2',
+              mediaKey: 'k2',
+              fileName: 'b.png',
+              transform: { scale: 1, panX: 0, panY: 0, rotation: -90 }
+            },
+            {
+              id: 'i3',
+              mediaKey: 'k3',
+              fileName: 'c.png',
+              transform: { scale: 1, panX: 0, panY: 0 }
+            }
+          ]
+        }
+      },
+      activePaneId: 'p1'
+    });
+
+    expect(ws.panes.p1.items[0].transform.rotation).toBe(90);
+    expect(ws.panes.p1.items[1].transform.rotation).toBe(270);
+    expect(ws.panes.p1.items[2].transform.rotation).toBe(0);
+  });
 });
