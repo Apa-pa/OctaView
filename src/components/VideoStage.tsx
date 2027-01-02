@@ -37,6 +37,11 @@ import {
   setLoopPointA,
   setLoopPointB
 } from '../shared/videoLoop';
+import {
+  computeNextSeekTime,
+  isEditableKeyboardTarget,
+  resolveVideoShortcutAction
+} from '../shared/videoShortcuts';
 
 interface VideoStageProps {
   pane: PaneState;
@@ -166,6 +171,9 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
 ) {
   const layerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const seekSliderRef = useRef<HTMLInputElement | null>(null);
+  const volumeSliderRef = useRef<HTMLInputElement | null>(null);
+  const pendingSeekTargetRef = useRef<number | null>(null);
   const frameDurationRef = useRef<number>(DEFAULT_FRAME_DURATION_SEC);
   const flashTimerRef = useRef<number | null>(null);
   const currentItem: MediaItem | undefined = pane.items[pane.currentIndex];
@@ -214,6 +222,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     const start = nextRange.startSec ?? 0;
     const end = nextRange.endSec ?? duration;
     if (video.currentTime >= end) {
+      pendingSeekTargetRef.current = null;
       video.currentTime = start;
       setCurrentTime(start);
     }
@@ -253,6 +262,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     const tick = () => {
       if (cancelled) return;
       if (!video.paused && video.currentTime >= endSec) {
+        pendingSeekTargetRef.current = null;
         video.currentTime = startSec;
         setCurrentTime(startSec);
       }
@@ -272,6 +282,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     setIsLoading(true);
     setCurrentTime(0);
     setDuration(0);
+    pendingSeekTargetRef.current = null;
     frameDurationRef.current = DEFAULT_FRAME_DURATION_SEC;
   }, [currentItem?.id]);
 
@@ -379,15 +390,40 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
         onPause();
       }
 
-      const nextTime = clampNumber(
-        video.currentTime + direction * frameDurationRef.current,
-        0,
+      const baseTime =
+        video.seeking && pendingSeekTargetRef.current !== null
+          ? pendingSeekTargetRef.current
+          : video.currentTime;
+      const nextTime = computeNextSeekTime(
+        baseTime,
+        direction * frameDurationRef.current,
         duration
       );
+      pendingSeekTargetRef.current = nextTime;
       video.currentTime = nextTime;
       setCurrentTime(nextTime);
     },
     [currentItem, duration, onPause, pane.isPlaying]
+  );
+
+  /**
+   * 指定秒数だけ再生位置を前後させる（再生状態は維持する）
+   */
+  const seekBySeconds = useCallback(
+    (deltaSec: number) => {
+      const video = videoRef.current;
+      if (!video || !currentItem || duration <= 0) return;
+
+      const baseTime =
+        video.seeking && pendingSeekTargetRef.current !== null
+          ? pendingSeekTargetRef.current
+          : video.currentTime;
+      const nextTime = computeNextSeekTime(baseTime, deltaSec, duration);
+      pendingSeekTargetRef.current = nextTime;
+      video.currentTime = nextTime;
+      setCurrentTime(nextTime);
+    },
+    [currentItem, duration]
   );
 
   /**
@@ -552,58 +588,52 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     }
   }, [captureFrameBlob, currentItem, isCapturing, onNotify]);
 
-  // アクティブ動画窓のみショートカット（, / . でコマ送り、S でPNG保存）を受け付ける
+  // アクティブ動画窓のみショートカット（←/→ で秒シーク、, / . とシークバー選択中 ↑/↓ でコマ送り、S でPNG保存、[ / ] / \ でA-Bループ）を受け付ける
   useEffect(() => {
     if (!isActive || !shortcutsEnabled || !currentItem || errorItemId === currentItem.id) {
       return;
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+      if (isEditableKeyboardTarget(e.target)) {
         return;
       }
 
-      if (e.key === ',') {
-        e.preventDefault();
-        stepFrame(-1);
+      const activeEl = document.activeElement;
+      const isSeekSliderFocused =
+        e.target === seekSliderRef.current || activeEl === seekSliderRef.current;
+      const isVolumeSliderFocused =
+        e.target === volumeSliderRef.current || activeEl === volumeSliderRef.current;
+
+      const action = resolveVideoShortcutAction(e, {
+        isSeekSliderFocused,
+        isVolumeSliderFocused,
+        hasLoopPoints
+      });
+      if (!action) {
         return;
       }
 
-      if (e.key === '.') {
-        e.preventDefault();
-        stepFrame(1);
-        return;
-      }
-
-      if (e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void captureFrame();
-        return;
-      }
-
-      if (e.key === '[') {
-        e.preventDefault();
-        handleSetPointA();
-        return;
-      }
-
-      if (e.key === ']') {
-        e.preventDefault();
-        handleSetPointB();
-        return;
-      }
-
-      if (e.key === '\\' && hasLoopPoints) {
-        e.preventDefault();
-        handleClearLoop();
+      e.preventDefault();
+      switch (action.type) {
+        case 'step-frame':
+          stepFrame(action.direction);
+          break;
+        case 'seek-seconds':
+          seekBySeconds(action.deltaSec);
+          break;
+        case 'capture-frame':
+          void captureFrame();
+          break;
+        case 'set-loop-a':
+          handleSetPointA();
+          break;
+        case 'set-loop-b':
+          handleSetPointB();
+          break;
+        case 'clear-loop':
+          handleClearLoop();
+          break;
       }
     };
 
@@ -618,6 +648,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     handleSetPointB,
     hasLoopPoints,
     isActive,
+    seekBySeconds,
     shortcutsEnabled,
     stepFrame
   ]);
@@ -639,6 +670,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
   const handleEnded = () => {
     const video = videoRef.current;
     if (activeLoopBounds && video) {
+      pendingSeekTargetRef.current = null;
       video.currentTime = activeLoopBounds.startSec;
       setCurrentTime(activeLoopBounds.startSec);
       if (pane.isPlaying) {
@@ -648,6 +680,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
     }
     if (pane.items.length === 1) {
       if (pane.loopList && video) {
+        pendingSeekTargetRef.current = null;
         video.currentTime = 0;
         if (pane.isPlaying) {
           void video.play().catch(() => {});
@@ -661,6 +694,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const nextTime = Number(e.target.value);
     if (videoRef.current && Number.isFinite(nextTime)) {
+      pendingSeekTargetRef.current = null;
       videoRef.current.currentTime = nextTime;
       setCurrentTime(nextTime);
     }
@@ -722,12 +756,19 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
                   void v.play().catch(() => {});
                 }
               }}
+              onSeeked={() => {
+                pendingSeekTargetRef.current = null;
+              }}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
                 if (activeLoopBounds && pane.isPlaying && v.currentTime >= activeLoopBounds.endSec) {
+                  pendingSeekTargetRef.current = null;
                   v.currentTime = activeLoopBounds.startSec;
                   setCurrentTime(activeLoopBounds.startSec);
                   return;
+                }
+                if (!v.seeking) {
+                  pendingSeekTargetRef.current = null;
                 }
                 setCurrentTime(v.currentTime);
               }}
@@ -803,6 +844,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
             </>
           )}
           <input
+            ref={seekSliderRef}
             type="range"
             min={0}
             max={duration > 0 ? duration : 0}
@@ -811,6 +853,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
             disabled={duration <= 0}
             onChange={handleSeek}
             className="seek-slider"
+            title="再生位置シークバー（←/→: 1秒、Shift+←/→: 2秒、選択中 ↑/↓: コマ送り）"
             aria-label="再生位置シークバー"
           />
         </div>
@@ -818,14 +861,14 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
         <div className="pane-footer-row">
           <div className="pane-footer-left">
             {pane.items.length > 1 && (
-              <button type="button" className="btn-icon" title="前の動画" onClick={onPrev}>
+              <button type="button" className="btn-icon" title="前の動画 (Alt+←)" onClick={onPrev}>
                 <ChevronLeft size={15} />
               </button>
             )}
             <button
               type="button"
               className="btn-icon"
-              title="1フレーム戻る (,)"
+              title="1フレーム戻る (, / シークバー選択中 ↓)"
               disabled={isError || duration <= 0}
               onClick={() => stepFrame(-1)}
             >
@@ -842,14 +885,14 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
             <button
               type="button"
               className="btn-icon"
-              title="1フレーム進む (.)"
+              title="1フレーム進む (. / シークバー選択中 ↑)"
               disabled={isError || duration <= 0}
               onClick={() => stepFrame(1)}
             >
               <StepForward size={14} />
             </button>
             {pane.items.length > 1 && (
-              <button type="button" className="btn-icon" title="次の動画" onClick={onNext}>
+              <button type="button" className="btn-icon" title="次の動画 (Alt+→)" onClick={onNext}>
                 <ChevronRight size={15} />
               </button>
             )}
@@ -947,6 +990,7 @@ export const VideoStage = forwardRef<VideoStageHandle, VideoStageProps>(function
               {pane.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
             </button>
             <input
+              ref={volumeSliderRef}
               type="range"
               min={0}
               max={1}

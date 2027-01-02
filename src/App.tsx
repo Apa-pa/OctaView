@@ -62,6 +62,7 @@ import {
   type OverlayWipePatch
 } from './shared/overlay';
 import { DEFAULT_TRANSFORM, rotateTransform } from './shared/transform';
+import { isEditableKeyboardTarget, isRangeInputTarget } from './shared/videoShortcuts';
 import type {
   CustomLayoutTemplateRecord,
   LayoutTemplate,
@@ -253,14 +254,7 @@ export function App() {
   // キーボードショートカット（PC / iPad 外付けキーボード向け）
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
+      if (isEditableKeyboardTarget(e.target)) {
         return;
       }
 
@@ -280,7 +274,12 @@ export function App() {
         return;
       }
 
-      if (e.key.toLowerCase() === 'h') {
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 'h' || e.code === 'KeyH')
+      ) {
         e.preventDefault();
         if (pseudoFullscreen) {
           setPseudoFullscreen(false);
@@ -291,7 +290,12 @@ export function App() {
         return;
       }
 
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 'r' || e.code === 'KeyR')
+      ) {
         e.preventDefault();
         const deltaDeg: 90 | -90 = e.shiftKey ? -90 : 90;
         setWorkspace((prev) => {
@@ -332,8 +336,26 @@ export function App() {
         return;
       }
 
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-        const delta = e.key === 'ArrowRight' ? 1 : -1;
+      if (
+        e.key === 'ArrowLeft' ||
+        e.key === 'ArrowRight' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight'
+      ) {
+        if (e.ctrlKey || e.metaKey) return;
+        const activePane = workspaceRef.current.panes[workspaceRef.current.activePaneId];
+        if (!activePane) return;
+
+        // 動画窓では Alt+←/→ のみ複数動画の切り替え（通常の ←/→ は VideoStage の秒シークに任せる）
+        if (activePane.kind === 'video') {
+          if (!e.altKey || e.shiftKey) return;
+        } else {
+          if (e.altKey || isRangeInputTarget(e.target)) return;
+        }
+
+        if (activePane.items.length <= 1) return;
+        e.preventDefault();
+        const delta = e.key === 'ArrowRight' || e.code === 'ArrowRight' ? 1 : -1;
         setWorkspace((prev) => {
           const active = prev.panes[prev.activePaneId];
           if (!active || active.items.length <= 1) return prev;
